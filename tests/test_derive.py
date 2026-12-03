@@ -8,7 +8,7 @@ import pytest
 from florida_h3.bins import bins_for_year
 from florida_h3.campaign import Campaign
 from florida_h3.composite import save_composite
-from florida_h3.derive import write_derived
+from florida_h3.derive import write_derived, write_series
 from florida_h3.grid import build_grids
 from florida_h3.binary import read_block
 
@@ -132,3 +132,27 @@ def test_derive_bundle_fields(synth):
     assert "method" in data
     assert desc["changeMethods"]
     assert data["observed"].shape == (1, len(grid))
+
+
+def test_series_spans_the_record(synth):
+    c, grid, bins_ = synth
+    manifest = write_series(c, years=[2017])
+    assert manifest["kind"] == "series"
+    assert manifest["res"] == 7
+    assert manifest["bins"] == [int(b) for b in bins_]
+    assert sum(r["nCells"] for r in manifest["regions"]) == len(grid)
+    seen = set()
+    for item in manifest["regions"]:
+        desc, data = read_block(str(c.derived_dir / "series" / item["file"]))
+        assert desc["tier"] == "series"
+        assert desc["nPeriods"] == len(bins_)
+        assert [p["bin"] for p in desc["periods"]] == [int(b) for b in bins_]
+        assert desc["indices"] == list(c.indices)
+        assert desc["bands"] == []
+        assert data["index.ndvi"].shape == (len(bins_), item["nCells"])
+        seen.update(desc["ids"])
+    assert seen == {str(cell) for cell in grid.cells}
+    # The derived fit and the series see the same periods, so anomp indices
+    # from the derived bundle address series periods directly.
+    derived = write_derived(c, resolutions=(7,), years=[2017])
+    assert derived["overview"]["nBins"] == len(manifest["bins"])

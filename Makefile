@@ -19,7 +19,7 @@ help:
 	@echo "  make lint     byte-compile every Python module"
 	@echo "  make serve    serve the repo over HTTP for local viewer testing"
 	@echo "  make build-years  run the full multi-year build loop (long)"
-	@echo "  make finalize     derive + catalog + validate over all built years"
+	@echo "  make finalize     derive + series + catalog + validate over all built years"
 	@echo "  make deploy   validate and publish the viewer + demo data to the gh-pages branch"
 	@echo "  make clean    remove dist/ and __pycache__"
 
@@ -46,11 +46,11 @@ build-years:
 	PYTHONPATH=src $(PY) -m florida_h3.run --campaign campaigns/florida-south.json \
 		--stage grid,stac,mosaic,h3,product --workers 12
 
-# Whole-record derive + catalog + validate. Run once after build-years has
+# Whole-record derive + series + catalog + validate. Run once after build-years has
 # produced every year you want; derive reads the accumulated h3 cache only.
 finalize:
 	PYTHONPATH=src $(PY) -m florida_h3.run --campaign campaigns/florida-south.json \
-		--stage derive,catalog,validate --workers 12
+		--stage derive,series,catalog,validate --workers 12
 
 serve:
 	@echo "serving http://127.0.0.1:8000/viewer/florida.html?year=2017"
@@ -82,6 +82,7 @@ deploy: check
 	@echo "Open it: https://tylar.info/florida-h3-overview/florida.html?year=2017"
 	@echo ""
 	@echo "Deploys every year's res-7 overview + derived overview layers, the"
+	@echo "whole-record per-cell series (cell biographies span every year), the"
 	@echo "imported demo, and a staged catalog; res-8 detail shards (~3.2 GB)"
 	@echo "stay local and need object storage, not GitHub Pages (~1 GB cap)."
 	@echo ""

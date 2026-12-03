@@ -6,6 +6,8 @@ detail shards (viewport tiers).  GitHub Pages caps a published site at about
 
 * every year's res-7 overview bundle and manifest,
 * the derived overview layers (whole-record change/trend/stability),
+* the whole-record per-cell index series (res-7, one shard per region), so a
+  cell's biography spans every year rather than the year on screen,
 * the imported demo, and
 * a catalog regenerated against the staged tree.
 
@@ -105,6 +107,22 @@ def stage(campaign: Campaign, out: Path) -> dict:
     else:
         print("stage: no derived layers yet (run make finalize first)")
 
+    # Whole-record per-cell series: copied whole, it is what lets the cell
+    # biography span the full record instead of one year.
+    series_src = derived_dir / "series"
+    series = 0
+    if (series_src / "manifest.json").exists():
+        manifest = _load_json(series_src / "manifest.json")
+        dest = data / "product" / "derived" / "series"
+        dest.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(series_src / "manifest.json", dest / "manifest.json")
+        for item in manifest.get("regions", []):
+            shutil.copy2(series_src / item["file"], dest / item["file"])
+        series = len(manifest.get("regions", []))
+    else:
+        print("stage: no whole-record series yet (run make finalize first); "
+              "cell biographies will cover one year only")
+
     # Demo product, if imported.
     demo_src = campaign.data_root / "demo"
     if demo_src.exists():
@@ -123,6 +141,7 @@ def stage(campaign: Campaign, out: Path) -> dict:
     total = sum(p.stat().st_size for p in data.rglob("*") if p.is_file())
     total += (out / "florida.html").stat().st_size
     print(f"stage: {years} years, derived={'yes' if derived else 'no'}, "
+          f"series shards={series}, "
           f"catalog years={len(catalog['years'])}, "
           f"bundle={total / 1e6:.0f} MB")
     return catalog

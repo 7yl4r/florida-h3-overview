@@ -1,7 +1,7 @@
 """Command-line runner for a Florida campaign build.
 
     python -m florida_h3.run --campaign campaigns/florida-south.json \
-        --year 2017 --stage grid,stac,mosaic,h3,product,derive,catalog,validate
+        --year 2017 --stage grid,stac,mosaic,h3,product,derive,series,catalog,validate
 
 Stages run in a fixed order and each one leaves its result on disk, so an
 interrupted build resumes where it stopped and a single stage can be re-run in
@@ -14,6 +14,7 @@ arithmetic over files already on disk.
     h3       -> cache/<year>/h3/res<R>/bin<N>.npz
     product  -> product/<year>/manifest.json + bundles
     derive   -> product/derived/manifest.json + bundles
+    series   -> product/derived/series/manifest.json + region shards
     catalog  -> catalog.json
     validate -> checks the catalog against the files on disk
 
@@ -40,17 +41,17 @@ from .aggregate import aggregate_mosaic
 from .campaign import Campaign
 from .catalog import verify_catalog, write_catalog
 from .composite import load_composite, save_composite
-from .derive import write_derived
+from .derive import write_derived, write_series
 from .export import export_year
 from .grid import analysis_grid, build_grids, build_label_raster, grid_summary
 
-STAGES = ("grid", "stac", "mosaic", "h3", "product", "derive", "catalog",
+STAGES = ("grid", "stac", "mosaic", "h3", "product", "derive", "series", "catalog",
           "validate")
 STAGE_ORDER = {name: i for i, name in enumerate(STAGES)}
 # Year-partitioned stages run once per build year; whole-record stages read
 # whatever years exist and run once at the end.
 YEAR_STAGES = ("grid", "stac", "mosaic", "h3", "product")
-WHOLE_RECORD_STAGES = ("derive", "catalog", "validate")
+WHOLE_RECORD_STAGES = ("derive", "series", "catalog", "validate")
 
 
 def _log(msg: str) -> None:
@@ -323,6 +324,14 @@ class CampaignBuild:
         manifest = write_derived(self.campaign, years=None, gz=self.gz)
         self.log(f"  overview: {manifest['overview']}")
         self.log(f"  regions: {len(manifest['regions'])} shards")
+        return manifest
+
+    # -- stage: series ------------------------------------------------------
+    def stage_series(self) -> dict:
+        self.log("[series] writing whole-record per-cell series")
+        manifest = write_series(self.campaign, years=None, gz=self.gz)
+        self.log(f"  {len(manifest['bins'])} bins, "
+                 f"{len(manifest['regions'])} region shards at res {manifest['res']}")
         return manifest
 
     # -- stage: catalog -----------------------------------------------------

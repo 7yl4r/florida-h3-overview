@@ -352,3 +352,94 @@ def write_derived(campaign: Campaign, resolutions: tuple[int, ...] | None = None
     with manifest_path.open("w", encoding="utf-8") as fh:
         json.dump(manifest, fh, sort_keys=True, separators=(",", ":"))
     return manifest
+
+
+def _series_block(campaign: Campaign, grid, series: dict,
+                  indices: np.ndarray) -> dict:
+    """One H3LB block holding the whole-record index series for some cells."""
+    block = {
+        "periods": series["periods"],
+        "nCells": len(grid),
+        "ids": [str(c) for c in grid.cells],
+        "lon": np.round(grid.centroids_lonlat[:, 0], 6).tolist(),
+        "lat": np.round(grid.centroids_lonlat[:, 1], 6).tolist(),
+        "areaKm2": np.round(grid.areas_km2, 6).tolist(),
+        # Reflectance is left out: indices alone keep the whole tree small
+        # enough to host beside the year overviews.
+        "band": {},
+        "index": {k: np.asarray(v)[:, indices]
+                  for k, v in series["indices"].items()},
+        "_bands": [],
+        "_indices": list(series["indices"]),
+        "observed": series["observed"][:, indices],
+        "validFraction": series["valid_fraction"][:, indices],
+        "nObs": np.clip(series["n_obs"][:, indices], 0, 65534),
+        "campaign": campaign.slug,
+        "campaignHash": campaign.hash,
+        "aoiHash": campaign.aoi_hash,
+        "year": None,
+        "resolution": int(grid.resolution),
+        "tier": "series",
+        "generatedBy": "florida_h3",
+        "source": "Landsat Collection 2 Level-2 surface reflectance",
+        "epoch": campaign.epoch.isoformat(),
+        "binDays": campaign.bin_days,
+    }
+    add_geometry(block, grid)
+    return block
+
+
+def write_series(campaign: Campaign, years: list[int] | None = None,
+                 gz: bool = True) -> dict:
+    """Write the whole-record per-cell index series.  Returns the manifest.
+
+    Year products each hold one year of bins, so a cell's biography built from
+    them only ever sees that year.  This writes the full record at the
+    overview resolution, one shard per H3 region, so the viewer can fetch a
+    single cell's 2000-present series on demand.  The periods are the same
+    deduplicated bins the derived fit uses, so the derived ``anomp`` indices
+    address these periods directly.
+    """
+    res = campaign.overview_res
+    out_dir = campaign.derived_dir / "series"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for stale in out_dir.glob("series_region_*"):
+        stale.unlink()
+
+    grid = build_grids(campaign, (res,))[res]
+    series = load_series(campaign, grid, years)
+
+    regions: list[dict] = []
+    groups = group_cells_by_region(grid, campaign.region_res)
+    for parent in sorted(groups):
+        indices = np.array(groups[parent])
+        sub_grid = grid.subset(indices)
+        block = _series_block(campaign, sub_grid, series, indices)
+        path = out_dir / f"series_region_{parent}_res{res}.bin"
+        info = write_block(block, str(path), gz=gz)
+        regions.append(_bundle_entry(Path(info["path"]), res, len(sub_grid),
+                                     len(series["bins"]), region=parent))
+
+    manifest = {
+        "schema_version": SCHEMA_VERSION,
+        "kind": "series",
+        "name": campaign.name,
+        "slug": campaign.slug,
+        "campaign_hash": campaign.hash,
+        "aoi_hash": campaign.aoi_hash,
+        "epoch": campaign.epoch.isoformat(),
+        "bin_days": campaign.bin_days,
+        "res": int(res),
+        "region_res": int(campaign.region_res),
+        "indices": list(series["indices"]),
+        "years": sorted(int(y) for y in (years or campaign.build_years)),
+        "bins": [int(b) for b in series["bins"]],
+        "regions": regions,
+        "note": (
+            "Whole-record per-cell index series at the overview resolution, "
+            "one shard per H3 region. Reflectance is not included."
+        ),
+    }
+    with (out_dir / "manifest.json").open("w", encoding="utf-8") as fh:
+        json.dump(manifest, fh, sort_keys=True, separators=(",", ":"))
+    return manifest

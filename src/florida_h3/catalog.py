@@ -94,6 +94,26 @@ def derived_entry(campaign: Campaign) -> dict | None:
     }
 
 
+def series_entry(campaign: Campaign) -> dict | None:
+    """The whole-record per-cell series, if built (see ``derive.write_series``)."""
+    path = campaign.derived_dir / "series" / "manifest.json"
+    if not path.exists():
+        return None
+    with path.open(encoding="utf-8") as fh:
+        manifest = json.load(fh)
+    return {
+        "manifest": _rel(path, campaign.data_root),
+        "manifest_hash": _hash_file(path),
+        "campaign_hash": manifest.get("campaign_hash"),
+        "aoi_hash": manifest.get("aoi_hash"),
+        "res": manifest.get("res"),
+        "region_res": manifest.get("region_res"),
+        "periods": len(manifest.get("bins", [])),
+        "regions": len(manifest.get("regions", [])),
+        "bytes": sum(int(r["bytes"]) for r in manifest.get("regions", [])),
+    }
+
+
 def demo_entry(campaign: Campaign, year: int) -> dict | None:
     """A locally imported demo product, clearly marked as not campaign-built.
 
@@ -178,6 +198,7 @@ def build_catalog(campaign: Campaign, demo: dict | None = None) -> dict:
         "generated_by": "florida_h3",
         "years": years,
         "derived": derived_entry(campaign),
+        "series": series_entry(campaign),
     }
     if demo is not None:
         catalog["demo"] = demo
@@ -250,4 +271,26 @@ def verify_catalog(campaign: Campaign) -> list[str]:
                     errors.append(f"{year}: bundle campaign mismatch {item['file']}")
                 if desc.get("aoiHash") != campaign.aoi_hash:
                     errors.append(f"{year}: bundle AOI mismatch {item['file']}")
+
+    series = catalog.get("series")
+    if series:
+        manifest_path = campaign.data_root / series["manifest"]
+        if not manifest_path.exists():
+            errors.append(f"series: manifest missing: {manifest_path}")
+            return errors
+        if _hash_file(manifest_path) != series.get("manifest_hash"):
+            errors.append("series: manifest hash mismatch")
+        with manifest_path.open(encoding="utf-8") as fh:
+            manifest = json.load(fh)
+        if manifest.get("aoi_hash") != campaign.aoi_hash:
+            errors.append("series: manifest AOI hash mismatch")
+        for item in manifest.get("regions") or []:
+            path = manifest_path.parent / item["file"]
+            if not path.exists():
+                errors.append(f"series: missing bundle {item['file']}")
+                continue
+            if int(path.stat().st_size) != int(item["bytes"]):
+                errors.append(f"series: size mismatch {item['file']}")
+            if _hash_file(path) != item.get("hash"):
+                errors.append(f"series: hash mismatch {item['file']}")
     return errors
