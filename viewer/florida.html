@@ -596,6 +596,7 @@ async function loadYear(year){
   }catch(err){
     failLoading(err); return;
   }
+  reconcilePeriods();
   await loadDerivedOverview();
 
   hideLoading();
@@ -618,6 +619,24 @@ async function loadYear(year){
   prefetchStarted=false;
   clearTimeout(prefetchTimer);
   prefetchTimer=setTimeout(prefetchDetailShards, 1200);
+}
+
+/* The overview bundle is the authority on which bins exist: a partial year's
+   manifest may list calendar bins that have no composite yet.  Index by the
+   bundle's periods, keeping the selected and baseline bins where possible. */
+function reconcilePeriods(){
+  const P=S.overview.periods;
+  const same=P.length===S.periods.length && P.every((p,i)=>p.bin===S.periods[i].bin);
+  if(same) return;
+  const cur=S.periods[S.periodIdx], base=S.periods[S.baselineIdx];
+  S.periods=P.map(p=>{
+    const d=new Date(p.date+'T00:00:00Z');
+    const month=d.getUTCMonth()+1;
+    return {...p, month, season:(month>=5&&month<=10)?'wet':'dry'};
+  });
+  const at=(p,dflt)=>{ const i=p?S.periods.findIndex(q=>q.bin===p.bin):-1; return i>=0?i:dflt; };
+  S.periodIdx=at(cur, S.periods.length-1);
+  S.baselineIdx=at(base, 0);
 }
 
 async function loadDerivedManifest(){

@@ -266,6 +266,11 @@ def verify_catalog(campaign: Campaign) -> list[str]:
                 errors.append(f"{year}: cell count mismatch {item['file']}")
             if int(desc["nPeriods"]) != int(item["nPeriods"]):
                 errors.append(f"{year}: period count mismatch {item['file']}")
+            if item is manifest.get("overview") and (
+                    [p["bin"] for p in desc["periods"]]
+                    != [p["bin"] for p in manifest.get("periods", [])]):
+                errors.append(f"{year}: manifest periods do not match "
+                              f"{item['file']}")
             if not is_demo:
                 if desc.get("campaign") != campaign.slug:
                     errors.append(f"{year}: bundle campaign mismatch {item['file']}")

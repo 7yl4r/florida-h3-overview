@@ -156,3 +156,29 @@ def test_series_spans_the_record(synth):
     # from the derived bundle address series periods directly.
     derived = write_derived(c, resolutions=(7,), years=[2017])
     assert derived["overview"]["nBins"] == len(manifest["bins"])
+
+
+def test_partial_year_manifest_matches_bundle(synth):
+    # A partial year (the current one) has calendar bins with no composite
+    # yet.  The manifest must list the bundle's periods, not the calendar's,
+    # or the viewer indexes past the end of the bundle.
+    from florida_h3.composite import load_composite
+    from florida_h3.export import export_year
+    from florida_h3.binary import read_descriptor
+
+    c, grid, cached = synth
+    composites = []
+    for b in bins_for_year(2017):
+        path = c.h3_path(2017, 7, b)
+        if path.exists():
+            _, refl, sup = load_composite(str(path))
+            composites.append((b, 7, {"refl": refl, **sup}))
+    out = c.year_product(2017)
+    info = export_year(c, {7: grid}, composites, bins_for_year(2017), 2017,
+                       out)
+    manifest = info["manifest"]
+    desc = read_descriptor(str(out / manifest["overview"]["file"]))
+    assert len(bins_for_year(2017)) > len(cached)
+    assert [p["bin"] for p in manifest["periods"]] == [int(b) for b in cached]
+    assert [p["bin"] for p in manifest["periods"]] == [
+        p["bin"] for p in desc["periods"]]

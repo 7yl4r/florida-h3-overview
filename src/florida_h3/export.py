@@ -373,6 +373,11 @@ def write_year_manifest(campaign: Campaign, grids, bins_list, year: int,
             }
     if overview is not None:
         manifest["overview"] = overview
+        # The bundle carries only bins with a cached composite; a partial
+        # year (the current one) has fewer than the calendar.  The viewer
+        # indexes the bundle by manifest period, so they must be the same list.
+        desc = read_descriptor(str(out_dir / overview["file"]))
+        manifest["periods"] = desc["periods"]
 
     if regions is None:
         regions = []
