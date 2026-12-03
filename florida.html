@@ -121,6 +121,7 @@ input[type=range]{accent-color:var(--accent)}
   font-size:8px;color:#0b0d11;font-weight:700;padding-bottom:1px;cursor:pointer}
 .rseg.sel{outline:2px solid #fff;outline-offset:-2px}
 .rseg.dim{opacity:.2}
+.ribbon.dense{gap:0}.ribbon.dense .rseg{border-radius:0;min-width:0}
 .riblabels{display:flex;gap:2px;font-size:9px;color:var(--muted)}.riblabels div{flex:1;text-align:center}
 .chart{width:100%;height:auto;display:block}
 .chartkey{display:flex;gap:10px;flex-wrap:wrap;margin:3px 0 2px;font-size:9.5px;color:var(--muted)}
@@ -250,6 +251,9 @@ const S={
   derivedOverview:null,
   derivedShards:new Map(),
   derivedPending:new Map(),
+  seriesManifest:null,        // whole-record per-cell series (all years)
+  seriesShards:new Map(),     // region id -> decoded record block
+  seriesPending:new Map(),
   resMode:'overview',
   mode:'ndvi',
   changeMetric:'date',
@@ -499,6 +503,7 @@ async function boot(){
     showBootError(new Error('the catalog has no built years and no demo product'));
     return;
   }
+  await loadSeriesManifest();
   const yearSel=$('#year');
   yearSel.innerHTML='';
   for(const y of years){
@@ -639,6 +644,72 @@ async function loadDerivedOverview(){
     console.warn('derived overview unavailable:',err.message);
     S.derivedOverview=null;
   }
+}
+
+/* Whole-record per-cell series.  Year products hold one year of bins each, so
+   the cell biography fetches the selected cell's full record from a region
+   shard instead of reading the year on screen. */
+async function loadSeriesManifest(){
+  const s=S.catalog.series;
+  if(!s||!s.manifest) return;
+  try{
+    const url=absURL(s.manifest);
+    S.seriesManifest=stampManifestBase(await fetchJSON(url), url);
+  }catch(err){
+    console.warn('record series unavailable:',err.message);
+    S.seriesManifest=null;
+  }
+}
+/** Parent of an H3 cell id at a coarser resolution (h3-js cellToParent). */
+function h3Parent(id,res){
+  let h=BigInt('0x'+id);
+  const r=Number((h>>52n)&0xFn);
+  if(res>=r) return id;
+  h=(h&~(0xFn<<52n))|(BigInt(res)<<52n);
+  for(let k=res+1;k<=15;k++) h|=7n<<BigInt((15-k)*3);
+  return h.toString(16);
+}
+/** {block, c, id} for a cell's record series if it is loaded, else null. */
+function seriesFor(id){
+  const m=S.seriesManifest;
+  if(!m) return null;
+  const cid=h3Parent(id,m.res);
+  const block=S.seriesShards.get(h3Parent(cid,m.region_res));
+  if(!block) return null;
+  const c=block.ids.indexOf(cid);
+  return c<0?null:{block, c, id:cid};
+}
+async function ensureSeries(id){
+  const m=S.seriesManifest;
+  if(!m) return null;
+  const region=h3Parent(h3Parent(id,m.res),m.region_res);
+  if(S.seriesShards.has(region)) return S.seriesShards.get(region);
+  if(S.seriesPending.has(region)) return S.seriesPending.get(region);
+  const entry=(m.regions||[]).find(r=>r.region===region);
+  if(!entry) return null;
+  const p=(async()=>{
+    const gz=await fetchBytes(payloadURL(entry));
+    const raw=await gunzip(gz);
+    const block=decodeBlock(raw.buffer.slice(raw.byteOffset,raw.byteOffset+raw.byteLength));
+    S.seriesShards.set(region, block);
+    return block;
+  })();
+  S.seriesPending.set(region,p);
+  try{ return await p; }
+  catch(err){ console.warn('record series shard unavailable:',err.message); return null; }
+  finally{ S.seriesPending.delete(region); }
+}
+/** Jump the map to a record bin, switching year when it lives in another. */
+async function jumpToBin(bin, year){
+  if(S.entry && String(S.entry.year)!==String(year) && S.catalog.years[String(year)]){
+    const id=S.selected;
+    $('#year').value=String(year);
+    await loadYear(year).catch(failLoading);
+    if(id && blockFor(id)) S.selected=id;
+  }
+  const i=S.periods.findIndex(p=>p.bin===bin);
+  if(i>=0) setPeriod(i);
+  else if(S.selected) renderInspector(S.selected);
 }
 
 function isAnalysisMode(){
@@ -1573,11 +1644,29 @@ function renderInspector(id){
   const A=(D&&D.cell)||B.cell;
   const Araw=(D&&D.cellraw)||B.cellraw||{};
   const idx=S.analysisIdx, sp=analysisSpec(idx);
-  const vals=(B.index[idx]||[]).map((row,i)=>B.observed[i][c]?row[c]:NaN);
-  const fit=fitCell(vals,B.periods);
+
+  // The record the biography reads: the cell's whole-record series when it is
+  // available, otherwise the year on screen.  R/rc index the record; B/c
+  // index the year block the map is drawing.
+  const rec=seriesFor(id);
+  if(!rec && S.seriesManifest) ensureSeries(id).then(()=>{
+    if(S.selected===id && seriesFor(id)) renderInspector(id);
+  });
+  const R=rec?rec.block:B, rc=rec?rec.c:c, RP=R.periods;
+  const yearsOf=P=>{ const y=P.map(p=>p.year).filter(Boolean); return y.length?[Math.min(...y),Math.max(...y)]:[null,null]; };
+  const [y0,y1]=yearsOf(RP);
+  const span=y0==null?'':(y0===y1?String(y0):`${y0}&ndash;${y1}`);
+  const ri0=rec?RP.findIndex(p=>p.bin===S.periods[i0].bin):i0;
+  const pending=!rec&&!!S.seriesManifest;
+  const scope=rec
+    ? `${span} record${rec.id!==id?` (res ${S.seriesManifest.res} parent cell)`:''}`
+    : `${span} only${pending?' &mdash; loading the whole record&hellip;':' &mdash; whole-record series not available'}`;
+
+  const vals=(R.index[idx]||[]).map((row,i)=>R.observed[i][rc]?row[rc]:NaN);
+  const fit=fitCell(vals,RP);
   const obs=[];
-  for(let i=0;i<B.periods.length;i++) if(B.observed[i][c]) obs.push(i);
-  const ndviAll=B.index.ndvi.map(a=>a[c]);
+  for(let i=0;i<RP.length;i++) if(R.observed[i][rc]) obs.push(i);
+  const ndviAll=R.index.ndvi.map(a=>a[rc]);
   const good=ndviAll.filter(v=>!isMissing(v));
   const hi=good.length?Math.max(...good):null, lo=good.length?Math.min(...good):null;
 
@@ -1597,28 +1686,33 @@ function renderInspector(id){
   }else{
     const arrow=mv.y>mv.x?'&rarr;':'&larr;';
     narrative=`NDVI moved <b>${fmt(mv.x,3)} ${arrow} ${fmt(mv.y,3)}</b> between
-      <b>${S.periods[mv.i].date}</b> and <b>${S.periods[mv.j].date}</b>, the largest single step
-      in the record. The cell now reads ${fmt(ndviAll[i0],3)}, against a range of
-      ${fmt(lo,3)} to ${fmt(hi,3)}.`;
+      <b>${RP[mv.i].date}</b> and <b>${RP[mv.j].date}</b>, the largest single step
+      ${rec?`in the ${span} record`:`in ${span}`}. The cell reads ${fmt(B.index.ndvi[i0][c],3)} in the
+      current bin, against a range of ${fmt(lo,3)} to ${fmt(hi,3)}.`;
   }
 
-  const ribbon=obs.length?B.periods.map((p,i)=>{
+  const dense=RP.length>60;
+  const ribbon=obs.length?RP.map((p,i)=>{
     const v=ndviAll[i];
-    const ok=B.observed[i][c]&&!isMissing(v);
+    const ok=R.observed[i][rc]&&!isMissing(v);
     const r=idxRange('ndvi');
-    return `<div class="rseg ${i===i0?'sel':''} ${ok?'':'dim'}"
+    return `<div class="rseg ${i===ri0?'sel':''} ${ok?'':'dim'}"
       style="background:${ok?rampColor((v-r[0])/(r[1]-r[0]),idxRamp('ndvi')):'#2a2a2a'}"
-      data-i="${i}" title="${S.periods[i].date} · NDVI ${ok?fmt(v,3):'no observation'}"></div>`;
+      data-i="${i}" title="${p.date} · NDVI ${ok?fmt(v,3):'no observation'}"></div>`;
   }).join(''):'';
+  const ribLabels=dense&&y0!=null?`<div class="riblabels"><div style="text-align:left">${y0}</div>
+    <div style="text-align:right">${y1}</div></div>`:'';
 
-  const heat=heatmapChart([
+  const recHeat=heatmapChart([
+    {title:'indices', rows:(R.indices||S.manifest.indices).filter(k=>R.index[k]).map(k=>({
+        label:idxLabel(k), color:INDEX_COLORS[k]||'#9aa4bb',
+        values:RP.map((p,i)=>R.index[k][i][rc])}))},
+  ], RP, ri0);
+  const yearHeat=heatmapChart([
     {title:'reflectance', rows:S.manifest.bands.map(b=>({
         label:bandLabel(b), color:bandColor(b),
         values:B.periods.map((p,i)=>B.band[b][i][c])}))},
-    {title:'indices', rows:S.manifest.indices.map(k=>({
-        label:idxLabel(k), color:INDEX_COLORS[k]||'#9aa4bb',
-        values:B.periods.map((p,i)=>B.index[k][i][c])}))},
-  ]);
+  ], B.periods, i0);
   const profile=spectrumProfile(S.manifest.bands.map(b=>({
     key:b, nm:((S.manifest.band_info||{})[b]||{}).nm,
     values:B.periods.map((p,i)=>B.band[b][i][c])})));
@@ -1658,8 +1752,10 @@ function renderInspector(id){
     const r2V=isFinite(av('r2'))?av('r2'):(fit?fit.r2:NaN);
     const anomV=isFinite(av('anom'))?av('anom'):(fit?fit.anom:NaN);
     const anomRaw=Araw[`anomp.${idx}`];
-    const anomIdx=anomRaw?anomRaw[c]:(fit?fit.anomIdx:-1);
-    const anomDate=anomIdx>=0&&B.periods[anomIdx]?B.periods[anomIdx].date:'—';
+    // anomp from the derived bundle indexes the whole record, which the
+    // series shares; it must never be read against a single year's periods.
+    const anomIdx=anomRaw?(rec?anomRaw[c]:-1):(fit?fit.anomIdx:-1);
+    const anomDate=anomIdx>=0&&RP[anomIdx]?RP[anomIdx].date:'—';
     const nFit=fit?fit.n:(A&&A.observed_fraction?A.observed_fraction[c]:null);
     analysisHtml=`<div class="sect">trend &middot; season &middot; residuals &mdash; ${idxLabel(idx)}</div>
       <div class="grid2">
@@ -1673,8 +1769,9 @@ function renderInspector(id){
         <div class="kv"><span>bins in fit</span><b>${nFit==null?'—':(typeof nFit==='number'?Math.round(nFit):nFit)}</b></div>
       </div>
       <div class="sub" style="margin:5px 0 0;font-size:10.5px">${sp.desc||''}
-        The fit is one trend plus a wet/dry offset through the whole record.</div>
-      ${fit?decompositionChart(vals,B.periods,fit):'<div style="color:var(--muted);margin-top:6px">not enough observed bins to fit this cell</div>'}`;
+        The fit is one trend plus a wet/dry offset through the whole record.
+        Chart: ${scope}.</div>
+      ${fit?decompositionChart(vals,RP,fit,ri0):'<div style="color:var(--muted);margin-top:6px">not enough observed bins to fit this cell</div>'}`;
   }
 
   // ---- whole-record summary ----
@@ -1684,15 +1781,15 @@ function renderInspector(id){
     const raw=Araw;
     const meanV=cell[`mean.${idx}`]||cell.ndvi_mean;
     const stdV=cell[`std.${idx}`]||cell.ndvi_std;
-    const scenes=obs.reduce((s,i)=>s+(B.nObs[i][c]||0),0);
+    const scenes=obs.reduce((s,i)=>s+(R.nObs[i][rc]||0),0);
     derivedHtml=`<div class="sect">whole-record summary</div>
       <div class="grid2">
         <div class="kv"><span>mean ${idxLabel(idx)}</span><b>${fmt(meanV?meanV[c]:NaN,3)}</b></div>
         <div class="kv"><span>variability (&sigma;)</span><b>${fmt(stdV?stdV[c]:NaN,3)}</b></div>
-        <div class="kv"><span>observed</span><b>${fmt(obs.length/B.periods.length,2)}</b></div>
+        <div class="kv"><span>observed</span><b>${fmt(obs.length/RP.length,2)}</b></div>
         <div class="kv"><span>bins used</span><b>${fit?fit.n:obs.length}</b></div>
         <div class="kv"><span>scenes total</span><b>${scenes||'—'}</b></div>
-        <div class="kv"><span>record</span><b>${B.periods.length} bins</b></div>
+        <div class="kv"><span>record</span><b>${RP.length} bins${span?` &middot; ${span}`:''}</b></div>
       </div>`;
   }
 
@@ -1702,12 +1799,13 @@ function renderInspector(id){
     <div class="sub">${B===S.overview?`res ${S.manifest.overview?.res??'?'} (overview)`:`res ${S.manifest.region_res??'?'} (region shard)`} ·
       <code>${id}</code><br>
       ${(B.areaKm2[c]*1e6).toLocaleString(undefined,{maximumFractionDigits:0})} m² ·
-      ${B.lat[c].toFixed(5)}, ${B.lon[c].toFixed(5)} · ${obs.length} of ${B.periods.length}
-      bins observed</div>
+      ${B.lat[c].toFixed(5)}, ${B.lon[c].toFixed(5)} · ${obs.length} of ${RP.length}
+      bins observed, ${scope}</div>
     <div class="narr">${narrative}</div>
 
-    <div class="sect">NDVI through the record &mdash; click to jump</div>
-    <div class="ribbon">${ribbon}</div>
+    <div class="sect">NDVI through the record (${span}) &mdash; click to jump</div>
+    <div class="ribbon${dense?' dense':''}">${ribbon}</div>
+    ${ribLabels}
 
     <div class="sect">current bin (${S.periods[i0].date})</div>
     <div class="grid2">
@@ -1719,11 +1817,13 @@ function renderInspector(id){
     ${changeHtml}
     ${derivedHtml}
 
-    <div class="sect">spectra and indices through the record</div>
-    ${heat}
+    <div class="sect">indices through the record (${span})</div>
+    ${recHeat}
+    <div class="sect">reflectance &mdash; ${S.entry&&S.entry.year}</div>
+    ${yearHeat}
     <div class="sub" style="margin:6px 0 0;font-size:10.5px">Colour is each series&rsquo;
-      distance from its own record mean, in standard deviations.</div>
-    <div class="sect">spectral profile &mdash; record mean, whisker is observed range</div>
+      distance from its own mean over the span shown, in standard deviations.</div>
+    <div class="sect">spectral profile &mdash; ${S.entry&&S.entry.year} mean, whisker is observed range</div>
     ${profile}
     <div class="sub" style="margin:5px 0 0;font-size:10.5px">Band-centre means; the axis
       starts at zero so a dark cell cannot look bright.</div>
@@ -1734,7 +1834,10 @@ function renderInspector(id){
     </div>`;
 
   el.querySelector('.close').onclick=closeInsp;
-  el.querySelectorAll('.rseg[data-i]').forEach(s=>s.onclick=()=>setPeriod(Number(s.dataset.i)));
+  el.querySelectorAll('.rseg[data-i]').forEach(s=>s.onclick=()=>{
+    const p=RP[Number(s.dataset.i)];
+    if(rec) jumpToBin(p.bin, p.year); else setPeriod(Number(s.dataset.i));
+  });
   el.querySelector('#fly').onclick=()=>S.map.flyTo({center:[B.lon[c],B.lat[c]],zoom:15,duration:900});
   if(S.map) S.map.easeTo({center:[B.lon[c],B.lat[c]],duration:450});
 }
@@ -1745,9 +1848,9 @@ const HEAT_CUTS=[-2.2,-1.6,-1.0,-0.5,0.5,1.0,1.6,2.2];
 const HEAT_MISSING='#0b0d12';
 function heatBin(z){ for(let i=0;i<HEAT_CUTS.length;i++) if(z<HEAT_CUTS[i]) return i; return HEAT_STEPS.length-1; }
 
-function heatmapChart(groups){
+function heatmapChart(groups, periods, cur){
   const W=400, PL=106, PR=8, PT=13, PB=21;
-  const n=S.periods.length;
+  const n=periods.length;
   if(!n) return '<div style="color:var(--muted);padding:10px 0">no bins</div>';
   const CW=(W-PL-PR)/n;
   const RH=13, RGAP=2, HEAD=14, GSEP=6;
@@ -1767,7 +1870,7 @@ function heatmapChart(groups){
   let g='';
   for(const ev of (S.manifest.events||[])){
     const d=Date.parse(ev.date); if(!isFinite(d)) continue;
-    S.periods.forEach((p,i)=>{
+    periods.forEach((p,i)=>{
       const pd=Date.parse(p.date+'T00:00:00Z');
       if(Math.abs(pd-d)<75*86400000)
         g+=`<rect x="${(PL+i*CW+0.5).toFixed(1)}" y="${PT-6}" width="${Math.max(CW-1,1).toFixed(1)}"
@@ -1789,24 +1892,25 @@ function heatmapChart(groups){
       if(isMissing(v)||!isFinite(v)) fill=HEAT_MISSING;
       else if(it.sd==null||it.sd<1e-9){ fill=HEAT_STEPS[4]; z=0; }
       else { z=(v-it.mean)/it.sd; fill=HEAT_STEPS[heatBin(z)]; }
-      const tip=isMissing(v)?`${S.periods[i].date} · ${r.label} · no observation`
-        :`${S.periods[i].date} · ${r.label} ${fmt(v,4)} · `+(z==null?'':(z>=0?'+':'')+z.toFixed(1)+'σ vs record mean');
+      const tip=isMissing(v)?`${periods[i].date} · ${r.label} · no observation`
+        :`${periods[i].date} · ${r.label} ${fmt(v,4)} · `+(z==null?'':(z>=0?'+':'')+z.toFixed(1)+'σ vs mean');
       g+=`<rect x="${(PL+i*CW+0.5).toFixed(2)}" y="${(it.y+0.5).toFixed(1)}"
             width="${Math.max(CW-1,1).toFixed(2)}" height="${RH-1}" fill="${fill}" rx="1"><title>${tip}</title></rect>`;
     }
   });
-  if(S.periodIdx>=0 && S.periodIdx<n)
-    g+=`<rect x="${(PL+S.periodIdx*CW+0.5).toFixed(1)}" y="${PT-2}" width="${Math.max(CW-1,1).toFixed(1)}"
+  if(cur>=0 && cur<n)
+    g+=`<rect x="${(PL+cur*CW+0.5).toFixed(1)}" y="${PT-2}" width="${Math.max(CW-1,1).toFixed(1)}"
           height="${(plotBottom-PT+2).toFixed(1)}" fill="none" stroke="#fff" stroke-width="1" opacity="0.85" rx="1"/>`;
   const stride=Math.max(1,Math.ceil(n/8));
   let last=-99;
-  S.periods.forEach((p,i)=>{
+  const multiYear=new Set(periods.map(p=>p.year)).size>1;
+  periods.forEach((p,i)=>{
     const mid=PL+i*CW+CW/2;
     const forced=i===n-1&&(i-last)>=Math.ceil(stride/2);
     if(i%stride&&!forced) return;
     last=i;
     g+=`<line x1="${mid.toFixed(1)}" y1="${plotBottom}" x2="${mid.toFixed(1)}" y2="${plotBottom+4}" stroke="#3a4152"/>`;
-    g+=`<text x="${mid.toFixed(1)}" y="${H-6}" fill="#98a2b8" font-size="8.5" text-anchor="middle">${p.date.slice(5)}</text>`;
+    g+=`<text x="${mid.toFixed(1)}" y="${H-6}" fill="#98a2b8" font-size="8.5" text-anchor="middle">${multiYear?p.date.slice(0,7):p.date.slice(5)}</text>`;
   });
   return `<svg class="chart heat" viewBox="0 0 ${W} ${H}">${g}</svg>`+
     `<div class="heatleg"><span>&minus;2&sigma;</span>
@@ -1860,7 +1964,7 @@ function spectrumProfile(bands){
 /* Trend + season fit, residual scatter.  Decimal-year x so the single-year
    record still shows a slope; the fitted line is the seasonal model plus the
    trend, the dashed line is the trend alone. */
-function decompositionChart(values, periods, fit){
+function decompositionChart(values, periods, fit, cur){
   const n=values.length;
   const seen=[];
   for(let i=0;i<n;i++) if(isFinite(values[i])) seen.push(i);
@@ -1908,8 +2012,8 @@ function decompositionChart(values, periods, fit){
     if(!isFinite(v)) continue;
     const z=isFinite(fit.sigma)&&fit.sigma>1e-12?Math.abs(v-fit.fitted[i])/fit.sigma:0;
     const out=z>3;
-    g+=`<circle cx="${X(i).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="${out?2.8:2.1}"
-          fill="${out?'#ef8354':'#cdd6e6'}" stroke="#12141a" stroke-width="0.6">
+    g+=`<circle cx="${X(i).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="${n>120?(out?1.9:1.3):(out?2.8:2.1)}"
+          fill="${out?'#ef8354':'#cdd6e6'}" stroke="#12141a" stroke-width="${n>120?0:0.6}">
           <title>${periods[i].date} · observed ${fmt(v,4)} · fitted ${fmt(fit.fitted[i],4)}${out?` · residual ${z.toFixed(1)}σ`:''}</title></circle>`;
     if(out)
       g+=`<circle cx="${X(i).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="5.4"
@@ -1922,8 +2026,8 @@ function decompositionChart(values, periods, fit){
         <text x="${x.toFixed(1)}" y="${(y-16).toFixed(1)}" fill="#ef8354" font-size="7.5"
           text-anchor="middle">${fit.anom.toFixed(1)}σ</text>`;
   }
-  if(S.periodIdx>=0 && S.periodIdx<n)
-    g+=`<line x1="${X(S.periodIdx).toFixed(1)}" y1="${PT}" x2="${X(S.periodIdx).toFixed(1)}"
+  if(cur>=0 && cur<n)
+    g+=`<line x1="${X(cur).toFixed(1)}" y1="${PT}" x2="${X(cur).toFixed(1)}"
           y2="${H-PB}" stroke="#fff" stroke-width="0.9" opacity="0.55" stroke-dasharray="2 3"/>`;
 
   return `<svg class="chart decomp" viewBox="0 0 ${W} ${H}">${g}</svg>
