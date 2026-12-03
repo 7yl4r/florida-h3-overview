@@ -821,8 +821,17 @@ function setupMap(){
     S.map.addLayer({id:'rg-line',type:'line',source:'rg',paint:{'line-color':'rgba(0,0,0,0.30)','line-width':0.4}});
     S.map.addLayer({id:'rg-fill',type:'fill',source:'rg',paint:{
       'fill-color':['coalesce',['get','color'],NODATA],'fill-opacity':S.opacity/100}});
-    S.map.addLayer({id:'hex-sel',type:'line',source:'rg',filter:['==',['get','id'],'__none__'],
-      paint:{'line-color':'#ffffff','line-width':2.4,'line-opacity':1}});
+    // Selection highlight on both tiers: a dark casing under a white outline
+    // plus a light wash, so the cell reads against any colour ramp.
+    for(const src of ['ov','rg']){
+      S.map.addLayer({id:`${src}-sel-fill`,type:'fill',source:src,filter:SEL_NONE,
+        paint:{'fill-color':'#ffffff','fill-opacity':0.28}});
+      S.map.addLayer({id:`${src}-sel-casing`,type:'line',source:src,filter:SEL_NONE,
+        paint:{'line-color':'#0b0d12','line-width':5,'line-opacity':0.85}});
+      S.map.addLayer({id:`${src}-sel`,type:'line',source:src,filter:SEL_NONE,
+        paint:{'line-color':'#ffffff','line-width':2.4,'line-opacity':1}});
+    }
+    highlightSelected();
     S.map.on('click','ov-fill',ev=>pick(ev,'ov'));
     S.map.on('click','rg-fill',ev=>pick(ev,'rg'));
     S.map.on('mousemove','ov-fill',()=>{S.map.getCanvas().style.cursor='pointer';});
@@ -1159,17 +1168,23 @@ function buildExtremes(){
 
 
 /* ---------------------------------------------------------------- inspector */
+const SEL_NONE=['==',['get','id'],'__none__'];
+const SEL_LAYERS=['ov-sel-fill','ov-sel-casing','ov-sel','rg-sel-fill','rg-sel-casing','rg-sel'];
+/** Outline the selected cell in place; the camera is left where it is. */
+function highlightSelected(){
+  if(!S.map) return;
+  const f=S.selected?['==',['get','id'],S.selected]:SEL_NONE;
+  for(const id of SEL_LAYERS) if(S.map.getLayer(id)) S.map.setFilter(id,f);
+}
 function selectCell(id, which){
   S.selected=id;
-  if(S.map && S.map.getLayer('hex-sel'))
-    S.map.setFilter('hex-sel',['==',['get','id'],id]);
+  highlightSelected();
   renderInspector(id);
   syncURL();
 }
 function closeInsp(){
   S.selected=null; $('#insp').style.display='none';
-  if(S.map&&S.map.getLayer('hex-sel'))
-    S.map.setFilter('hex-sel',['==',['get','id'],'__none__']);
+  highlightSelected();
   syncURL();
 }
 function blockFor(id){
@@ -1455,7 +1470,6 @@ function renderInspector(id){
 
   el.querySelector('.close').onclick=closeInsp;
   el.querySelector('#fly').onclick=()=>S.map.flyTo({center:[B.lon[c],B.lat[c]],zoom:15,duration:900});
-  if(S.map) S.map.easeTo({center:[B.lon[c],B.lat[c]],duration:450});
 }
 
 /* ---------------------------------------------------------------- charts */
