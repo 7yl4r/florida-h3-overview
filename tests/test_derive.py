@@ -213,4 +213,5 @@ def test_derive_band_means_and_partial_rebuild(synth):
         save_composite(c.h3_path(2017, 8, b), 8, 2017, b, reduced)
     manifest = write_derived(c, resolutions=(8,), years=[2017])
     assert manifest["overview"] == overview
+    assert manifest["methods"] == desc["changeMethods"]
     assert manifest["regions"] and all(r["res"] == 8 for r in manifest["regions"])

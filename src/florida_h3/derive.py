@@ -329,15 +329,21 @@ def write_derived(campaign: Campaign, resolutions: tuple[int, ...] | None = None
     # Rebuilding one resolution (the res-8 F-scan takes hours) keeps the other
     # resolutions' bundles from the previous run when they still match.
     if previous is not None:
+        kept = []
         old = previous.get("overview")
         if old and old["res"] not in resolutions:
             overview = old
-            files.append(old)
+            kept.append(old)
         for entry in previous.get("regions") or []:
             if entry["res"] not in resolutions:
                 regions.append(entry)
-                files.append(entry)
-        methods.update(previous.get("methods") or [])
+                kept.append(entry)
+        files.extend(kept)
+        # Methods come from the kept bundles themselves, so a rebuilt
+        # resolution's old method string does not linger in the manifest.
+        for entry in kept:
+            desc = read_descriptor(str(out_dir / entry["file"]))
+            methods.update(desc.get("changeMethods") or [])
 
     for res in sorted(resolutions):
         grid = grids[res]
