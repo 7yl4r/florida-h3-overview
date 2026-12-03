@@ -1143,14 +1143,27 @@ function rangeFromInput(s){
   }
   return s.trim()===''?NaN:Number(s);
 }
+/** Arrow-key step for the range inputs: about a twentieth of the current
+ *  span, rounded to 1, 2 or 5 x 10^n, so -0.015..0.015 steps by 0.001 and
+ *  0..0.6 by 0.02.  Date inputs step by calendar field instead. */
+function rangeStep(){
+  if(isDateRange()) return '1';
+  const [lo,hi]=activeRange();
+  const x=Math.abs(hi-lo)/20;
+  if(!(x>0)) return 'any';
+  const e=Math.pow(10,Math.floor(Math.log10(x))), f=x/e;
+  const step=(f<1.5?1:f<3.5?2:f<7.5?5:10)*e;
+  return String(Number(step.toPrecision(1)));
+}
 function rangeControls(){
   const [lo,hi]=activeRange();
   const type=isDateRange()?'date':'number';
   const custom=!!S.ranges[rangeKey()];
+  const step=rangeStep();
   return `<div class="rlabels rangectl">
-      <input id="vmin" type="${type}" step="any" value="${rangeToInput(lo)}" title="colour bar minimum">
+      <input id="vmin" type="${type}" step="${step}" value="${rangeToInput(lo)}" title="colour bar minimum">
       ${custom?'<button id="vreset" title="Back to the default range">reset</button>':'<span>min &middot; max</span>'}
-      <input id="vmax" type="${type}" step="any" value="${rangeToInput(hi)}" title="colour bar maximum">
+      <input id="vmax" type="${type}" step="${step}" value="${rangeToInput(hi)}" title="colour bar maximum">
     </div>`;
 }
 function bindRangeControls(){
@@ -1164,7 +1177,11 @@ function bindRangeControls(){
     if(rangeToInput(lo)===rangeToInput(d[0]) && rangeToInput(hi)===rangeToInput(d[1]))
       delete S.ranges[rangeKey()];
     else S.ranges[rangeKey()]=[lo,hi];
+    // Rebuilding the legend replaces the inputs; keep focus where it was so
+    // repeated arrow presses keep stepping.
+    const focused=document.activeElement&&document.activeElement.id;
     recolor(); buildLegend(); syncURL();
+    if(focused==='vmin'||focused==='vmax') $('#'+focused).focus();
   };
   a.onchange=apply; b.onchange=apply;
   for(const x of [a,b]) x.onkeydown=e=>{ if(e.key==='Enter') x.blur(); };
