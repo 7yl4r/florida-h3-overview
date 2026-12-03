@@ -62,13 +62,15 @@ class CampaignBuild:
     """One campaign/year build, one method per stage."""
 
     def __init__(self, campaign: Campaign, year: int, *, force: bool = False,
-                 gz: bool = True, workers: int = 12, log=_log):
+                 gz: bool = True, workers: int = 12, log=_log,
+                 derive_res: tuple[int, ...] | None = None):
         self.campaign = campaign
         self.year = int(year)
         self.force = bool(force)
         self.gz = bool(gz)
         self.workers = int(workers)
         self.log = log
+        self.derive_res = derive_res
         self.bins_list = campaign.bins_for_year(self.year)
         self._grids = None
         self._labels = None
@@ -321,7 +323,8 @@ class CampaignBuild:
         self.log("[derive] building whole-record layers")
         # Whole-record layers span every build year, so they ignore the
         # per-year partition and always read the full accumulated h3 cache.
-        manifest = write_derived(self.campaign, years=None, gz=self.gz)
+        manifest = write_derived(self.campaign, resolutions=self.derive_res,
+                                 years=None, gz=self.gz)
         self.log(f"  overview: {manifest['overview']}")
         self.log(f"  regions: {len(manifest['regions'])} shards")
         return manifest
@@ -408,6 +411,9 @@ def main(argv=None) -> int:
                     help="ignore cached scenes, mosaics and composites")
     ap.add_argument("--workers", type=int, default=12,
                     help="concurrent scene reads per mosaic bin")
+    ap.add_argument("--derive-res", default="",
+                    help="comma-separated resolutions for the derive stage; "
+                         "others keep their previous bundles (default: all)")
     ap.add_argument("--no-gzip", action="store_true",
                     help="write uncompressed .bin bundles")
     args = ap.parse_args(argv)
@@ -437,6 +443,8 @@ def main(argv=None) -> int:
         build = CampaignBuild(
             campaign, years[-1], force=args.force, gz=not args.no_gzip,
             workers=args.workers,
+            derive_res=tuple(int(r) for r in args.derive_res.split(",") if r)
+            or None,
         )
         build.run(whole_stages)
     return 0

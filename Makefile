@@ -1,8 +1,8 @@
 # Florida H3 Overview — build and deploy targets.
 #
 # Data under data/ is gitignored and never committed to main. deploy validates
-# the repo, stages the viewer and the demo product into dist/, then pushes both
-# to the gh-pages branch for GitHub Pages. The viewer must be served over HTTP:
+# the repo, stages the viewer and the whole-record products into a bundle, then
+# pushes it to the gh-pages branch for GitHub Pages. The viewer must be served over HTTP:
 # browsers block fetch() on file://.
 
 PY ?= /home/tylar/miniconda3/bin/python
@@ -20,7 +20,7 @@ help:
 	@echo "  make serve    serve the repo over HTTP for local viewer testing"
 	@echo "  make build-years  run the full multi-year build loop (long)"
 	@echo "  make finalize     derive + series + catalog + validate over all built years"
-	@echo "  make deploy   validate and publish the viewer + demo data to the gh-pages branch"
+	@echo "  make deploy   validate and publish the viewer + whole-record data to gh-pages"
 	@echo "  make clean    remove dist/ and __pycache__"
 
 check: lint test
@@ -53,7 +53,7 @@ finalize:
 		--stage derive,series,catalog,validate --workers 12
 
 serve:
-	@echo "serving http://127.0.0.1:8000/viewer/florida.html?year=2017"
+	@echo "serving http://127.0.0.1:8000/viewer/florida.html?catalog=../data/florida/catalog.json"
 	$(PY) -m http.server 8000 --bind 127.0.0.1
 
 deploy: check
@@ -76,18 +76,17 @@ deploy: check
 	git -C "$$wt" clean -fdx >/dev/null; \
 	cp -r "$$bundle"/. "$$wt"/; \
 	git -C "$$wt" add -A; \
-	git -C "$$wt" commit -q -m "Deploy viewer + demo data $$(date -u +%Y-%m-%dT%H:%M:%SZ) [skip ci]"; \
+	git -C "$$wt" commit -q -m "Deploy viewer + whole-record data $$(date -u +%Y-%m-%dT%H:%M:%SZ) [skip ci]"; \
 	git -C "$$wt" push origin gh-pages; \
 	echo "=== deployed to gh-pages ==="
-	@echo "Open it: https://tylar.info/florida-h3-overview/florida.html?year=2017"
+	@echo "Open it: https://tylar.info/florida-h3-overview/florida.html"
 	@echo ""
-	@echo "Deploys every year's res-7 overview + derived overview layers, the"
-	@echo "whole-record per-cell series (cell biographies span every year), the"
-	@echo "imported demo, and a staged catalog; res-8 detail shards (~3.2 GB)"
-	@echo "stay local and need object storage, not GitHub Pages (~1 GB cap)."
+	@echo "Deploys the whole-record res-7 layer, the per-cell series that cell"
+	@echo "biographies read, and a staged catalog. Year products, the demo and"
+	@echo "res-8 detail shards stay local (GitHub Pages caps a site at ~1 GB)."
 	@echo ""
 	@echo "For local testing (full detail), open:"
-	@echo "  http://localhost:8000/viewer/florida.html?catalog=../data/florida/catalog.json&year=2017"
+	@echo "  http://127.0.0.1:8000/viewer/florida.html?catalog=../data/florida/catalog.json"
 	@echo ""
 	@echo "One-time: set GitHub Pages source to 'Deploy from a branch' -> gh-pages"
 	@echo "in repository settings (Pages tab). After that, 'make deploy' is all you need."

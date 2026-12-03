@@ -1,19 +1,16 @@
 """Stage the viewer and a GitHub Pages-sized data bundle.
 
-The full local product tree is ~3.6 GB because every year carries res-8
-detail shards (viewport tiers).  GitHub Pages caps a published site at about
-1 GB, so the deploy bundle carries:
+The viewer shows the whole record only, so the deploy bundle carries:
 
-* every year's res-7 overview bundle and manifest,
-* the derived overview layers (whole-record change/trend/stability),
-* the whole-record per-cell index series (res-7, one shard per region), so a
-  cell's biography spans every year rather than the year on screen,
-* the imported demo, and
+* the derived res-7 overview (trend, season fit, record means and
+  variability, detected break) that every map layer is drawn from,
+* the whole-record per-cell index series (res-7, one shard per region) that a
+  cell's biography reads, and
 * a catalog regenerated against the staged tree.
 
-Manifests are copied with their ``regions`` lists emptied, so the viewer never
-requests shards that the site does not host; the overview tier stays complete.
-Mark years' detail shards are served from a future object store, not Pages.
+Year products and the imported demo stay local: the viewer no longer reads
+them.  The derived manifest is copied with its ``regions`` list emptied, since
+the res-8 detail shards are not hosted on GitHub Pages (~1 GB cap).
 
 Usage::
 
@@ -55,6 +52,11 @@ def _copy_bundle(src_dir: Path, entry: dict, dest_dir: Path) -> None:
     shutil.copy2(src, dest_dir / entry["file"])
 
 
+def manifest_years(campaign: Campaign) -> str:
+    years = _load_json(campaign.derived_dir / "manifest.json").get("years") or []
+    return f"{years[0]}-{years[-1]}" if years else "?"
+
+
 def stage(campaign: Campaign, out: Path) -> dict:
     data = out / "data" / "florida"
     if data.exists():
@@ -65,50 +67,21 @@ def stage(campaign: Campaign, out: Path) -> dict:
     shutil.copy2(VIEWER, out / "florida.html")
     (out / ".nojekyll").write_text("", encoding="utf-8")
 
-    # Per-year overview bundles with region lists stripped.
-    years = 0
-    product_dir = campaign.product_dir
-    if product_dir.exists():
-        for child in sorted(product_dir.iterdir()):
-            if not child.is_dir() or not child.name.isdigit():
-                continue
-            manifest_path = child / "manifest.json"
-            if not manifest_path.exists():
-                continue
-            manifest = _load_json(manifest_path)
-            overview = manifest.get("overview")
-            if not overview:
-                raise SystemExit(f"stage: {child.name} has no overview bundle")
-            dest = data / "product" / child.name
-            _copy_bundle(child, overview, dest)
-            manifest["regions"] = []
-            manifest["note"] = (
-                "Deployed overview-only: res-8 detail shards are not hosted "
-                "on GitHub Pages."
-            )
-            _write_json(dest / "manifest.json", manifest)
-            years += 1
-    if not years:
-        raise SystemExit("stage: no year products to stage")
-
-    # Derived overview layers only (region shards stay local).
+    # Derived overview layer only (region shards stay local).
     derived_dir = campaign.derived_dir
-    derived = 0
-    if (derived_dir / "manifest.json").exists():
-        manifest = _load_json(derived_dir / "manifest.json")
-        overview = manifest.get("overview")
-        if overview:
-            dest = data / "product" / "derived"
-            _copy_bundle(derived_dir, overview, dest)
-            manifest["regions"] = []
-            manifest["files"] = [overview]
-            _write_json(dest / "manifest.json", manifest)
-            derived = 1
-    else:
-        print("stage: no derived layers yet (run make finalize first)")
+    if not (derived_dir / "manifest.json").exists():
+        raise SystemExit("stage: no derived layers yet (run make finalize first)")
+    manifest = _load_json(derived_dir / "manifest.json")
+    overview = manifest.get("overview")
+    if not overview:
+        raise SystemExit("stage: derived manifest has no overview bundle")
+    dest = data / "product" / "derived"
+    _copy_bundle(derived_dir, overview, dest)
+    manifest["regions"] = []
+    manifest["files"] = [overview]
+    _write_json(dest / "manifest.json", manifest)
 
-    # Whole-record per-cell series: copied whole, it is what lets the cell
-    # biography span the full record instead of one year.
+    # Whole-record per-cell series, which the cell biography reads.
     series_src = derived_dir / "series"
     series = 0
     if (series_src / "manifest.json").exists():
@@ -121,12 +94,7 @@ def stage(campaign: Campaign, out: Path) -> dict:
         series = len(manifest.get("regions", []))
     else:
         print("stage: no whole-record series yet (run make finalize first); "
-              "cell biographies will cover one year only")
-
-    # Demo product, if imported.
-    demo_src = campaign.data_root / "demo"
-    if demo_src.exists():
-        shutil.copytree(demo_src, data / "demo")
+              "cell biographies will show summary fields only")
 
     # Regenerate the catalog against the staged tree so its hashes and byte
     # counts describe what the site actually serves.
@@ -140,10 +108,8 @@ def stage(campaign: Campaign, out: Path) -> dict:
 
     total = sum(p.stat().st_size for p in data.rglob("*") if p.is_file())
     total += (out / "florida.html").stat().st_size
-    print(f"stage: {years} years, derived={'yes' if derived else 'no'}, "
-          f"series shards={series}, "
-          f"catalog years={len(catalog['years'])}, "
-          f"bundle={total / 1e6:.0f} MB")
+    print(f"stage: whole record {manifest_years(campaign)}, "
+          f"series shards={series}, bundle={total / 1e6:.0f} MB")
     return catalog
 
 

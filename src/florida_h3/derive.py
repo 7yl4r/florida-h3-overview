@@ -16,6 +16,8 @@ pseudo-period and per-cell fields:
     cell.ndvi_mean          record mean NDVI
     cell.ndvi_std           record standard deviation (stability proxy)
     cell.observed_fraction  mean fraction of bins with an observation
+    cell.mean.<band>        record mean surface reflectance per band
+    cell.std.<band>         record standard deviation per band
     cellraw.n_obs_total     summed scene count per cell
     cellraw.n_bins          bins contributing to the summary
     change.*                the harmonic F-scan break fields
@@ -162,6 +164,23 @@ def compute_derived(campaign: Campaign, grid,
         series["periods"], series["indices"], series["observed"]
     )
 
+    # Record mean and scatter of each band, over observed bins only, so the
+    # viewer can show whole-record reflectance without any year product.
+    band_cell: dict[str, np.ndarray] = {}
+    obs = series["observed"]
+    for band, values in series["refl"].items():
+        y = np.asarray(values, dtype=np.float64)
+        ok = np.isfinite(y) & obs
+        n = ok.sum(axis=0)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            m = np.divide(np.where(ok, y, 0.0).sum(axis=0), n,
+                          out=np.full(y.shape[1], np.nan), where=n > 0)
+            dev = np.where(ok, y - m[None, :], 0.0)
+            v = np.divide((dev * dev).sum(axis=0), n,
+                          out=np.full(y.shape[1], np.nan), where=n > 0)
+        band_cell[f"mean.{band}"] = m
+        band_cell[f"std.{band}"] = np.sqrt(np.clip(v, 0.0, None))
+
     n_obs_total = np.nansum(series["n_obs"], axis=0).astype(np.int64)
     n_bins = np.isfinite(ndvi).sum(axis=0).astype(np.int64)
     observed_fraction = np.mean(series["observed"], axis=0).astype(np.float32)
@@ -178,6 +197,7 @@ def compute_derived(campaign: Campaign, grid,
         "change": change,
         "analysis_cell": analysis_cell,
         "analysis_raw": analysis_raw,
+        "band_cell": band_cell,
     }
 
 
@@ -223,6 +243,8 @@ def _derived_block(campaign: Campaign, grid, derived: dict) -> dict:
             "observed_fraction": np.asarray(derived["observed_fraction"], dtype=np.float64),
             **{k: np.asarray(v, dtype=np.float64)
                for k, v in derived["analysis_cell"].items()},
+            **{k: np.asarray(v, dtype=np.float64)
+               for k, v in derived.get("band_cell", {}).items()},
         },
         "cellraw": {
             "n_obs_total": np.asarray(derived["n_obs_total"], dtype=np.int64),
@@ -246,7 +268,7 @@ def _subset_derived(derived: dict, indices: np.ndarray) -> dict:
                 "n_obs_used", "method"):
         change[key] = np.asarray(change[key])[indices]
     out["change"] = change
-    for key in ("analysis_cell", "analysis_raw"):
+    for key in ("analysis_cell", "analysis_raw", "band_cell"):
         out[key] = {
             name: np.asarray(values)[indices]
             for name, values in derived[key].items()
@@ -271,12 +293,29 @@ def _bundle_entry(path: Path, res: int, n_cells: int, n_bins: int,
     return entry
 
 
+def _previous_manifest(campaign: Campaign) -> dict | None:
+    path = campaign.derived_dir / "manifest.json"
+    if not path.exists():
+        return None
+    with path.open(encoding="utf-8") as fh:
+        manifest = json.load(fh)
+    if (manifest.get("campaign_hash") != campaign.hash
+            or manifest.get("aoi_hash") != campaign.aoi_hash):
+        return None
+    entries = [manifest.get("overview")] + list(manifest.get("regions") or [])
+    for entry in entries:
+        if entry and not (campaign.derived_dir / entry["file"]).exists():
+            return None
+    return manifest
+
+
 def write_derived(campaign: Campaign, resolutions: tuple[int, ...] | None = None,
                   years: list[int] | None = None, gz: bool = True) -> dict:
     """Write the derived manifest and its bundles.  Returns the manifest."""
     resolutions = tuple(resolutions or campaign.resolutions)
     out_dir = campaign.derived_dir
     out_dir.mkdir(parents=True, exist_ok=True)
+    previous = _previous_manifest(campaign)
     # write_block appends ".gz" itself when gz=True, so the path stem ends in
     # ".bin" and the on-disk file becomes "derived_res7.bin.gz".
     suffix = ".bin"
@@ -286,6 +325,19 @@ def write_derived(campaign: Campaign, resolutions: tuple[int, ...] | None = None
     overview = None
     regions: list[dict] = []
     methods: set[str] = set()
+
+    # Rebuilding one resolution (the res-8 F-scan takes hours) keeps the other
+    # resolutions' bundles from the previous run when they still match.
+    if previous is not None:
+        old = previous.get("overview")
+        if old and old["res"] not in resolutions:
+            overview = old
+            files.append(old)
+        for entry in previous.get("regions") or []:
+            if entry["res"] not in resolutions:
+                regions.append(entry)
+                files.append(entry)
+        methods.update(previous.get("methods") or [])
 
     for res in sorted(resolutions):
         grid = grids[res]

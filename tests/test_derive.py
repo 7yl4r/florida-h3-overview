@@ -182,3 +182,35 @@ def test_partial_year_manifest_matches_bundle(synth):
     assert [p["bin"] for p in manifest["periods"]] == [int(b) for b in cached]
     assert [p["bin"] for p in manifest["periods"]] == [
         p["bin"] for p in desc["periods"]]
+
+
+def test_derive_band_means_and_partial_rebuild(synth):
+    c, grid, bins_ = synth
+    write_derived(c, resolutions=(7,), years=[2017])
+    desc, data = read_block(str(c.derived_dir / "derived_res7.bin.gz"))
+    for band in c.bands:
+        assert f"cell.mean.{band}" in data and f"cell.std.{band}" in data
+    fields = {f["name"]: f for f in desc["fields"]}
+
+    def value(name):
+        f = fields[name]
+        return f["min"] + data[name].astype(np.float64) * f["scale"]
+
+    # Blue is a constant 0.1 in the fixture.
+    assert np.allclose(value("cell.mean.blue"), 0.1, atol=1e-3)
+    assert np.allclose(value("cell.std.blue"), 0.0, atol=1e-3)
+    overview = json.loads((c.derived_dir / "manifest.json").read_text())["overview"]
+
+    # Rebuilding only res 8 keeps the res-7 overview from the previous run.
+    n8 = len(build_grids(c, resolutions=(8,))[8])
+    for b in bins_:
+        reduced = {
+            "refl": {band: np.full(n8, 0.2, np.float32) for band in c.bands},
+            "valid_fraction": np.ones(n8, np.float32),
+            "n_obs": np.full(n8, 2, np.int32),
+            "observed": np.full(n8, True),
+        }
+        save_composite(c.h3_path(2017, 8, b), 8, 2017, b, reduced)
+    manifest = write_derived(c, resolutions=(8,), years=[2017])
+    assert manifest["overview"] == overview
+    assert manifest["regions"] and all(r["res"] == 8 for r in manifest["regions"])
