@@ -104,6 +104,10 @@ input[type=range]{accent-color:var(--accent)}
 .chartkey{display:flex;gap:10px;flex-wrap:wrap;margin:3px 0 2px;font-size:9.5px;color:var(--muted)}
 .chartkey span{display:inline-flex;align-items:center;gap:4px}
 .chartkey i{display:inline-block;width:8px;height:8px;border-radius:50%}
+.chartkey i.x{background:none!important;width:auto;height:auto;border-radius:0;font-style:normal;
+  font-weight:700;font-size:11px;line-height:1}
+.decomp .hit{cursor:crosshair}
+.decomp .hit:hover{fill:rgba(255,255,255,.16)}
 .heatleg{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:5px;font-size:9.5px;color:var(--muted)}
 .heatleg .hlbar{display:flex;height:9px;border-radius:2px;overflow:hidden}
 .heatleg .hlbar i{display:block;width:13px;height:9px}
@@ -1723,13 +1727,18 @@ function decompositionChart(values, periods, fit, cur){
         stroke-dasharray="4 3" opacity="0.95"/>`;
   g+=`<path d="${fitted}" fill="none" stroke="#7fd4c1" stroke-width="1.6" opacity="0.95"/>`;
 
+  // Points are drawn as small x marks; each carries a larger invisible hit
+  // circle, drawn last so it sits on top, that holds the hover tooltip.
+  let hits='';
   for(let i=0;i<n;i++){
     const v=values[i];
     if(!isFinite(v)) continue;
     const z=isFinite(fit.sigma)&&fit.sigma>1e-12?Math.abs(v-fit.fitted[i])/fit.sigma:0;
     const out=z>3;
-    g+=`<circle cx="${X(i).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="${n>120?(out?1.9:1.3):(out?2.8:2.1)}"
-          fill="${out?'#ef8354':'#cdd6e6'}" stroke="#12141a" stroke-width="${n>120?0:0.6}">
+    const x=X(i), y=Y(v), k=(n>120?1.5:2.1)+(out?0.6:0);
+    g+=`<path d="M${(x-k).toFixed(1)} ${(y-k).toFixed(1)}L${(x+k).toFixed(1)} ${(y+k).toFixed(1)}M${(x-k).toFixed(1)} ${(y+k).toFixed(1)}L${(x+k).toFixed(1)} ${(y-k).toFixed(1)}"
+          stroke="${out?'#ef8354':'#cdd6e6'}" stroke-width="${n>120?0.9:1.1}" stroke-linecap="round"/>`;
+    hits+=`<circle class="hit" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5.5" fill="transparent">
           <title>${periods[i].date} · observed ${fmt(v,4)} · fitted ${fmt(fit.fitted[i],4)}${out?` · residual ${z.toFixed(1)}σ`:''}</title></circle>`;
     if(out)
       g+=`<circle cx="${X(i).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="5.4"
@@ -1745,13 +1754,14 @@ function decompositionChart(values, periods, fit, cur){
   if(cur>=0 && cur<n)
     g+=`<line x1="${X(cur).toFixed(1)}" y1="${PT}" x2="${X(cur).toFixed(1)}"
           y2="${H-PB}" stroke="#fff" stroke-width="0.9" opacity="0.55" stroke-dasharray="2 3"/>`;
+  g+=hits;
 
   return `<svg class="chart decomp" viewBox="0 0 ${W} ${H}">${g}</svg>
     <div class="chartkey">
-      <span><i style="background:#cdd6e6"></i>observed</span>
+      <span><i class="x" style="color:#cdd6e6">&times;</i>observed</span>
       <span><i style="background:#7fd4c1"></i>seasonal fit</span>
       <span><i style="background:#d08adf"></i>trend</span>
-      <span><i style="background:#ef8354"></i>residual &gt;3&sigma;</span>
+      <span><i class="x" style="color:#ef8354">&times;</i>residual &gt;3&sigma;</span>
     </div>`;
 }
 
