@@ -47,6 +47,13 @@ input[type=range]{accent-color:var(--accent)}
 #legend h3{margin:0 0 7px;font-size:10.5px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted)}
 .ramp{height:11px;border-radius:3px;margin:4px 0 3px;border:1px solid var(--line)}
 .rlabels{display:flex;justify-content:space-between;color:var(--muted);font-size:10px}
+.rangectl{align-items:center;gap:6px}
+.rangectl input{width:78px;background:var(--panel2);color:var(--fg);border:1px solid var(--line);
+  border-radius:5px;padding:2px 5px;font:inherit;font-size:11px;font-variant-numeric:tabular-nums}
+.rangectl input[type=date]{width:124px}
+.rangectl input:focus{outline:none;border-color:var(--accent)}
+.rangectl #vmax{text-align:right}
+.rangectl button{padding:1px 7px;font-size:10.5px}
 .lrow{display:flex;align-items:center;gap:7px;margin:3px 0}
 .sw{width:14px;height:14px;border-radius:3px;flex:0 0 auto;border:1px solid rgba(255,255,255,.14)}
 .hintline{color:var(--muted);font-size:10.5px;margin-top:6px}
@@ -202,6 +209,7 @@ const S={
   changeMetric:'date',
   analysisIdx:'ndvi',
   opacity:85, satellite:true, selected:null,
+  ranges:{},                  // rangeKey() -> [lo,hi] colour-bar overrides
   extremes:[]
 };
 const MAX_SHARDS = 24;
@@ -640,6 +648,53 @@ function featuresFor(block){
 /* ---------------------------------------------------------------- colours */
 function isChangeMode(){ return S.mode==='change'; }
 
+/* Colour-bar range.  Every continuous layer maps [lo,hi] onto its ramp; the
+   default is the layer's fixed display span, or the statewide data extent for
+   auto-scaled layers, and the legend's min/max inputs override it per layer.
+   Values outside the range are clipped to the ramp's ends. */
+function rangeKey(){
+  if(isChangeMode()) return `change:${S.changeMetric}`;
+  if(S.mode.startsWith('band:')) return S.mode;
+  return `${S.mode}|${S.analysisIdx}`;
+}
+function isCyclicMode(){ return S.mode==='analysis:phase'; }
+function isDateRange(){ return isChangeMode()&&S.changeMetric==='date'; }
+function extent(vals, f=v=>v, ok=v=>isFinite(v)){
+  let lo=Infinity, hi=-Infinity;
+  if(vals) for(let c=0;c<vals.length;c++){
+    const v=vals[c]; if(!ok(v)) continue;
+    const x=f(v); if(x<lo) lo=x; if(x>hi) hi=x;
+  }
+  return isFinite(lo)?[lo,hi]:[0,1];
+}
+let defaultRangeCache={key:null, ov:null, r:null};
+function defaultRange(){
+  const key=rangeKey();
+  if(defaultRangeCache.key===key && defaultRangeCache.ov===S.overview) return defaultRangeCache.r;
+  const idx=S.analysisIdx, B=S.overview, cell=(B&&B.cell)||{}, ch=B&&B.change;
+  let r;
+  if(isChangeMode()){
+    const m=S.changeMetric;
+    if(m==='date') r=extent(ch&&ch.break_date, v=>v, v=>v!==65535);
+    else if(m==='magnitude') r=[0, extent(ch&&ch.break_magnitude, Math.abs)[1]];
+    else r=[0, extent(ch&&ch.break_score)[1]];
+  }else if(S.mode.startsWith('band:')){
+    r=[0, BAND_SPAN[S.mode.slice(5)]||0.3];
+  }else if(S.mode==='mean'){
+    r=idxRange(idx);
+  }else if(S.mode==='stability'){
+    r=extent(cell[`std.${idx}`]||cell.ndvi_std);
+  }else if(S.mode.startsWith('analysis:')){
+    r=analysisSpec(S.mode.slice('analysis:'.length)).range||[0,1];
+  }else r=[0,1];
+  if(!(r[1]>r[0])) r=[r[0], r[0]+1];
+  defaultRangeCache={key, ov:S.overview, r};
+  return r;
+}
+function activeRange(){ return S.ranges[rangeKey()]||defaultRange(); }
+/** Position of v on the active colour bar, 0..1 before clipping. */
+function rangeT(v){ const [lo,hi]=activeRange(); return (v-lo)/(hi-lo); }
+
 function changeColours(block){
   const n=block.nCells;
   const col=new Array(n).fill(NODATA);
@@ -648,28 +703,21 @@ function changeColours(block){
   const metric=S.changeMetric;
   if(metric==='date'){
     const vals=ch.break_date;
-    let lo=Infinity, hi=-Infinity;
-    for(let c=0;c<n;c++){ const v=vals[c]; if(v!==65535){ if(v<lo)lo=v; if(v>hi)hi=v; } }
     for(let c=0;c<n;c++){
       const v=vals[c];
-      col[c]= (v===65535||!isFinite(hi)||hi<=lo) ? NODATA
-              : rampColor((v-lo)/(hi-lo), RAMPS.time);
+      col[c]= v===65535 ? NODATA : rampColor(rangeT(v), RAMPS.time);
     }
   }else if(metric==='magnitude'){
     const vals=ch.break_magnitude;
-    let m=0;
-    for(let c=0;c<n;c++){ const v=Math.abs(vals[c]); if(isFinite(v)&&v>m) m=v; }
     for(let c=0;c<n;c++){
       const v=vals[c];
-      col[c]= isFinite(v)&&m>0 ? rampColor(Math.abs(v)/m, RAMPS.fire) : NODATA;
+      col[c]= isFinite(v) ? rampColor(rangeT(Math.abs(v)), RAMPS.fire) : NODATA;
     }
   }else{
     const vals=ch.break_score;
-    let m=0;
-    for(let c=0;c<n;c++){ const v=vals[c]; if(isFinite(v)&&v>m) m=v; }
     for(let c=0;c<n;c++){
       const v=vals[c];
-      col[c]= isFinite(v)&&m>0 ? rampColor(v/m, RAMPS.stab) : NODATA;
+      col[c]= isFinite(v) ? rampColor(rangeT(v), RAMPS.stab) : NODATA;
     }
   }
   return col;
@@ -687,35 +735,31 @@ function derivedFieldColours(block){
     if(!vals) return col;
     for(let c=0;c<n;c++){
       const v=vals[c];
-      col[c]=isFinite(v)?rampColor(clamp(v/BAND_SPAN[band],0,1), RAMPS.spec):NODATA;
+      col[c]=isFinite(v)?rampColor(rangeT(v), RAMPS.spec):NODATA;
     }
   }else if(S.mode==='mean'){
     const vals=cell[`mean.${idx}`]||cell.ndvi_mean;
     if(!vals) return col;
-    const r=idxRange(idx);
     for(let c=0;c<n;c++){
       const v=vals[c];
-      col[c]=isFinite(v)?rampColor((v-r[0])/(r[1]-r[0]),idxRamp(idx)):NODATA;
+      col[c]=isFinite(v)?rampColor(rangeT(v),idxRamp(idx)):NODATA;
     }
   }else if(S.mode==='stability'){
     const vals=cell[`std.${idx}`]||cell.ndvi_std;
     if(!vals) return col;
-    let lo=Infinity, hi=-Infinity;
-    for(let c=0;c<n;c++){ const v=vals[c]; if(isFinite(v)){ if(v<lo)lo=v; if(v>hi)hi=v; } }
     for(let c=0;c<n;c++){
       const v=vals[c];
-      col[c]=isFinite(v)&&hi>lo ? rampColor((v-lo)/(hi-lo), RAMPS.stab) : NODATA;
+      col[c]=isFinite(v) ? rampColor(rangeT(v), RAMPS.stab) : NODATA;
     }
   }else if(S.mode.startsWith('analysis:')){
     const key=S.mode.slice('analysis:'.length);
     const sp=analysisSpec(key);
     const vals=cell[`${key}.${idx}`];
     if(!vals) return col;
-    const [lo,hi]=sp.range||[0,1];
     const ramp=RAMPS[sp.ramp]||RAMPS.diff;
     for(let c=0;c<n;c++){
       const v=vals[c];
-      col[c]=isFinite(v)?rampColor((v-lo)/(hi-lo),ramp):NODATA;
+      col[c]=isFinite(v)?rampColor(rangeT(v),ramp):NODATA;
     }
   }
   return col;
@@ -730,7 +774,7 @@ function coloursFor(block){
 }
 
 function colorKey(){
-  return `${S.mode}|${S.changeMetric}|${S.analysisIdx}`;
+  return `${S.mode}|${S.changeMetric}|${S.analysisIdx}|${activeRange().join(',')}`;
 }
 function paintDetail(key=colorKey()){
   for(const [region,block] of S.shards){
@@ -1030,48 +1074,41 @@ function buildLegend(){
     const m=S.changeMetric;
     const stops = m==='date'?RAMPS.time : m==='magnitude'?RAMPS.fire : RAMPS.stab;
     const ramp=stops.map(s=>hex(s)).join(',');
-    let lo='early', hi='late';
-    if(m==='magnitude'){ lo='none'; hi='largest'; }
-    if(m==='score'){ lo='weak'; hi='strongest'; }
-    html=`<h3>detected break</h3>
+    const what=m==='date'?'break date':m==='magnitude'?'break size (|&Delta;NDVI|)':'break strength (F)';
+    html=`<h3>detected break &middot; ${what}</h3>
       <div class="ramp" style="background:linear-gradient(90deg,${ramp})"></div>
-      <div class="rlabels"><span>${lo}</span><span>${hi}</span></div>
+      ${rangeControls()}
       <div class="hintline">Harmonic regression with a step-regressor F-scan over
       the whole record.<br>
       Grey cells have no break, or no derived layer is loaded.</div>`;
   }else if(S.mode.startsWith('analysis:')){
     const key=S.mode.slice('analysis:'.length), sp=analysisSpec(key);
-    const [lo,hi]=sp.range||[0,1];
-    const signed=v=>(v>0?'+':'')+v;
     const unit=sp.unit||'';
-    const labels=key==='phase' ? ['Jan','Dec']
-      : [signed(lo)+unit, signed(hi)+unit];
     const extra=key==='phase'
       ? ' The ramp is cyclic: January and December meet at both ends.'
-      : ` Display span ${signed(lo)} to ${signed(hi)}${unit}; values outside are clipped.`;
+      : ` Units: ${unit||'index'}; values outside the range are clipped.`;
     html=`<h3>${sp.label} &middot; ${idxLabel(S.analysisIdx)}</h3>
       <div class="ramp" style="background:linear-gradient(90deg,${(RAMPS[sp.ramp]||RAMPS.diff).map(hex).join(',')})"></div>
-      <div class="rlabels"><span>${labels[0]}</span><span>${labels[1]}</span></div>
+      ${key==='phase'?'<div class="rlabels"><span>Jan</span><span>Dec</span></div>':rangeControls()}
       <div class="hintline">${sp.desc||''}${extra}</div>`;
   }else if(S.mode==='stability'){
-    html=`<h3>record variability &middot; ${idxLabel(S.analysisIdx)}</h3>
+    html=`<h3>record variability (&sigma;) &middot; ${idxLabel(S.analysisIdx)}</h3>
       <div class="ramp" style="background:linear-gradient(90deg,${RAMPS.stab.map(hex).join(',')})"></div>
-      <div class="rlabels"><span>stable</span><span>variable</span></div>
+      ${rangeControls()}
       <div class="hintline">Record standard deviation of ${idxLabel(S.analysisIdx)}. High
       values are cells that changed a lot across the record.</div>`;
   }else if(S.mode==='mean'){
-    const r=idxRange(S.analysisIdx);
     html=`<h3>record mean &middot; ${idxLabel(S.analysisIdx)}</h3>
       <div class="ramp" style="background:linear-gradient(90deg,${idxRamp(S.analysisIdx).map(hex).join(',')})"></div>
-      <div class="rlabels"><span>${r[0]}</span><span>0</span><span>${r[1]}</span></div>
+      ${rangeControls()}
       <div class="hintline">Mean ${idxLabel(S.analysisIdx)} over every observed bin in the record.</div>`;
   }else if(S.mode.startsWith('band:')){
     const b=S.mode.slice(5);
     html=`<h3>mean reflectance &middot; ${bandLabel(b)}</h3>
       <div class="ramp" style="background:linear-gradient(90deg,${RAMPS.spec.map(hex).join(',')})"></div>
-      <div class="rlabels"><span>0</span><span>${(BAND_SPAN[b]||0.3).toFixed(2)}</span></div>
+      ${rangeControls()}
       <div class="hintline">Mean surface reflectance over every observed bin in
-        the record; fixed display range so two resolutions stay comparable.</div>`;
+        the record.</div>`;
   }
   const n7=S.overview?S.overview.nCells:0;
   const ovRes=(S.manifest&&S.manifest.overview&&S.manifest.overview.res)??'?';
@@ -1081,6 +1118,54 @@ function buildLegend(){
     ${S.resMode==='overview'?`res ${ovRes} overview (${n7.toLocaleString()} cells)`:
       `res ${rgRes} region shards`} &middot; whole record ${y0}&ndash;${y1}</div>`;
   el.innerHTML=html;
+  bindRangeControls();
+}
+
+/* Min/max inputs under the colour bar.  Date ranges (break date) are edited
+   as calendar dates; everything else as numbers.  "reset" appears only while
+   the range is overridden. */
+function rangeToInput(v){
+  if(isDateRange()){
+    const e=Date.parse((S.manifest.epoch||'2000-01-01')+'T00:00:00Z');
+    return new Date(e+Math.round(v)*86400000).toISOString().slice(0,10);
+  }
+  return String(Number(Number(v).toPrecision(4)));
+}
+function rangeFromInput(s){
+  if(isDateRange()){
+    const e=Date.parse((S.manifest.epoch||'2000-01-01')+'T00:00:00Z');
+    const d=Date.parse(s+'T00:00:00Z');
+    return isFinite(d)?Math.round((d-e)/86400000):NaN;
+  }
+  return s.trim()===''?NaN:Number(s);
+}
+function rangeControls(){
+  const [lo,hi]=activeRange();
+  const type=isDateRange()?'date':'number';
+  const custom=!!S.ranges[rangeKey()];
+  return `<div class="rlabels rangectl">
+      <input id="vmin" type="${type}" step="any" value="${rangeToInput(lo)}" title="colour bar minimum">
+      ${custom?'<button id="vreset" title="Back to the default range">reset</button>':'<span>min &middot; max</span>'}
+      <input id="vmax" type="${type}" step="any" value="${rangeToInput(hi)}" title="colour bar maximum">
+    </div>`;
+}
+function bindRangeControls(){
+  const a=$('#vmin'), b=$('#vmax');
+  if(!a||!b) return;
+  const apply=()=>{
+    let lo=rangeFromInput(a.value), hi=rangeFromInput(b.value);
+    if(!isFinite(lo)||!isFinite(hi)||lo===hi){ buildLegend(); return; }
+    if(lo>hi) [lo,hi]=[hi,lo];
+    const d=defaultRange();
+    if(rangeToInput(lo)===rangeToInput(d[0]) && rangeToInput(hi)===rangeToInput(d[1]))
+      delete S.ranges[rangeKey()];
+    else S.ranges[rangeKey()]=[lo,hi];
+    recolor(); buildLegend(); syncURL();
+  };
+  a.onchange=apply; b.onchange=apply;
+  for(const x of [a,b]) x.onkeydown=e=>{ if(e.key==='Enter') x.blur(); };
+  const r=$('#vreset');
+  if(r) r.onclick=()=>{ delete S.ranges[rangeKey()]; recolor(); buildLegend(); syncURL(); };
 }
 
 /* ---------------------------------------------------------------- extremes */
@@ -1718,6 +1803,10 @@ function applyURLState(){
   if(idx && [...$('#analysisidx').options].some(o=>o.value===idx)){
     S.analysisIdx=idx; $('#analysisidx').value=idx;
   }
+  const vmin=PARAMS.get('vmin'), vmax=PARAMS.get('vmax');
+  if(vmin!=null && vmax!=null && isFinite(Number(vmin)) && isFinite(Number(vmax))
+     && Number(vmin)<Number(vmax) && !isCyclicMode())
+    S.ranges[rangeKey()]=[Number(vmin),Number(vmax)];
   const op=Number(PARAMS.get('opacity'));
   if(isFinite(op)&&op>=15&&op<=100){
     S.opacity=op; $('#opacity').value=String(op);
@@ -1735,6 +1824,8 @@ function syncURL(){
   q.set('mode',S.mode);
   if(S.mode==='change') q.set('metric',S.changeMetric);
   if(isAnalysisMode()) q.set('idx',S.analysisIdx);
+  const custom=S.ranges[rangeKey()];
+  if(custom){ q.set('vmin',String(custom[0])); q.set('vmax',String(custom[1])); }
   if(S.opacity!==85) q.set('opacity',String(S.opacity));
   if(S.selected) q.set('cell',S.selected);
   const url=location.pathname+'?'+q.toString();
