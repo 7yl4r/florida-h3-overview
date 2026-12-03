@@ -1,9 +1,16 @@
 """Change-point detection over a per-cell NDVI series.
 
-Vendored from h3lab@26c042f (``src/h3lab/change.py``).  The method is unchanged:
-a harmonic regression with a linear trend and a step-regressor F-scan, with the
-threshold calibrated by a simulated AR(1) null.  The campaign supplies the
-epoch and bin length, and a multi-year series is fitted in continuous time.
+Vendored from h3lab@26c042f (``src/h3lab/change.py``): a harmonic regression
+with a linear trend and a step-regressor F-scan, with the threshold calibrated
+by a simulated AR(1) null.  The campaign supplies the epoch and bin length, and
+a multi-year series is fitted in continuous time.
+
+v2 scans each cell over its own observed bins with a vectorised masked scan.
+v1 grouped cells by an int64 bitmask of observed bins, which overflows past
+63 bins, so a whole-record (600+ bin) series was only ever scanned over its
+first ~63 bins.  Because nearly every cell now has a distinct observation
+pattern, the null threshold is simulated once per observation count, using
+the observation times of the first cell with that count.
 
 This is deliberately a screening layer.  The stored fields record the algorithm
 name, version and parameters so a value can be reproduced; the numbers are not
@@ -19,7 +26,9 @@ import numpy as np
 from .bins import BIN_DAYS, EPOCH, bin_centre
 
 YEAR_DAYS = 365.25
-METHOD_ID = "harmonic_fscan_v1"
+METHOD_ID = "harmonic_fscan_v2"
+# Cells per masked-scan batch: bounds the (bins, cells, params) work arrays.
+SCAN_CHUNK = 2048
 
 DEFAULT_ALPHA = 0.01
 DEFAULT_AR = 0.4
@@ -83,6 +92,54 @@ def _fscan(t_days: np.ndarray, Y: np.ndarray, n_harmonics: int,
             best_k = np.where(better, k, best_k)
             best_step = np.where(better, c / d, best_step)
     return best_k, best_f, best_step
+
+
+def _fscan_masked(X: np.ndarray, Y: np.ndarray, W: np.ndarray):
+    """``_fscan`` for many cells at once, each over its own observed rows.
+
+    ``X`` is the full design (n, p), ``Y`` the series (n, cells) and ``W`` the
+    observed mask (n, cells).  Every cell is fitted only on its observed rows,
+    and a step may start at any observed row with at least two observations
+    before it and two from it onward -- the same candidates and statistic as
+    running ``_fscan`` on that cell's observed rows alone.  Returns the period
+    index of the best step (not the observation index), its F and its size.
+    """
+    n, n_cells = Y.shape
+    p = X.shape[1]
+    w = W.astype(np.float64)
+    y = np.where(W, Y, 0.0)
+    n_obs = w.sum(axis=0)
+    df = n_obs - p - 1
+
+    # Per-cell normal equations from the observed rows only.
+    xx = (X[:, :, None] * X[:, None, :]).reshape(n, p * p)
+    gram = (w.T @ xx).reshape(n_cells, p, p)
+    gram_inv = np.linalg.pinv(gram)
+    beta = np.einsum("cpq,cq->cp", gram_inv, (X.T @ y).T)
+    resid = (y - X @ beta.T) * w
+    rss_base = np.einsum("ij,ij->j", resid, resid)
+
+    # Suffix sums from each row to the end: the step regressor's projections.
+    wx = w[:, :, None] * X[:, None, :]                      # (n, cells, p)
+    v = np.cumsum(wx[::-1], axis=0)[::-1]
+    n_after = np.cumsum(w[::-1], axis=0)[::-1]
+    s_after = np.cumsum(y[::-1], axis=0)[::-1]
+    n_before = n_obs[None, :] - n_after
+
+    d = n_after - np.einsum("ncp,cpq,ncq->nc", v, gram_inv, v)
+    c = s_after - np.einsum("ncp,cp->nc", v, beta)
+    ok = W & (n_before >= 2) & (n_after >= 2) & (d > 1e-9)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ssr = np.where(ok, c * c / d, 0.0)
+        rss_step = rss_base[None, :] - ssr
+        f = np.where(rss_step > 0.0, ssr / (rss_step / df[None, :]),
+                     np.where(ssr > 0.0, np.inf, 0.0))
+        step = np.where(ok, c / d, 0.0)
+    f = np.where(ok & (rss_step >= 0.0) & ~np.isnan(f), f, -np.inf)
+
+    best = np.argmax(f, axis=0)                 # first maximum, as in _fscan
+    cols = np.arange(n_cells)
+    return best, f[best, cols], step[best, cols]
 
 
 def _null_threshold(t_days: np.ndarray, n_obs: int, alpha: float, ar: float,
@@ -149,40 +206,38 @@ def detect_breaks(ndvi_series: np.ndarray, bins_list=None,
     n_obs_all = finite.sum(axis=0)
     n_obs_used[:] = n_obs_all
 
-    masks = (finite.astype(np.int64)
-             * (1 << np.arange(n_periods))[:, None]).sum(axis=0)
-
-    min_fit = max(min_obs, _design_matrix(t_all, n_harmonics, trend).shape[1] + 2)
-    thresholds: dict = {}
+    X_all = _design_matrix(t_all, n_harmonics, trend)
+    min_fit = max(min_obs, X_all.shape[1] + 2)
+    eligible = np.flatnonzero(n_obs_all >= min_fit)
     bin_arr = np.asarray(bins_list, dtype=np.int64)
 
-    for mask in np.unique(masks):
-        cells = np.flatnonzero(masks == mask)
-        rows = np.flatnonzero((mask & (1 << np.arange(n_periods))) != 0)
-        n_obs = rows.size
-        if n_obs < min_fit:
-            continue
-        t = t_all[rows]
-        Y = ndvi_series[rows][:, cells]
-
-        best_k, best_f, best_step = _fscan(t, Y, n_harmonics, trend)
-
-        if min_score is not None:
-            thr = float(min_score)
-        else:
-            thr = _null_threshold(t, n_obs, alpha, ar, n_sim, seed,
+    # One null threshold per observation count.  The statistic's null depends
+    # mainly on how many observations (and so candidate steps) a cell has;
+    # simulating every distinct pattern is unaffordable on a 600-bin record.
+    thresholds: dict = {}
+    thr_by_n: dict[int, float] = {}
+    if min_score is None:
+        for n_obs in np.unique(n_obs_all[eligible]):
+            rep = eligible[np.argmax(n_obs_all[eligible] == n_obs)]
+            t = t_all[finite[:, rep]]
+            thr = _null_threshold(t, int(n_obs), alpha, ar, n_sim, seed,
                                   n_harmonics, trend)
-        thresholds[(int(n_obs), t.tobytes())] = thr
+            thr_by_n[int(n_obs)] = thr
+            thresholds[(int(n_obs), t.tobytes())] = thr
 
+    for start in range(0, eligible.size, SCAN_CHUNK):
+        cells = eligible[start:start + SCAN_CHUNK]
+        best_p, best_f, best_step = _fscan_masked(
+            X_all, ndvi_series[:, cells], finite[:, cells])
+        thr = (np.full(cells.size, float(min_score)) if min_score is not None
+               else np.array([thr_by_n[int(n)] for n in n_obs_all[cells]]))
         hit = best_f >= thr
         if not np.any(hit):
             continue
-        period = rows[best_k]
-        break_bin[cells] = np.where(hit, bin_arr[period], -1).astype(np.int32)
-        texts = [centres[p] for p in period]
-        for cell, ok, text in zip(cells, hit, texts):
+        break_bin[cells] = np.where(hit, bin_arr[best_p], -1).astype(np.int32)
+        for cell, ok, period in zip(cells, hit, best_p):
             if ok:
-                break_date[cell] = text
+                break_date[cell] = centres[period]
         break_magnitude[cells] = np.where(hit, best_step, np.nan).astype(np.float32)
         break_score[cells] = np.where(hit, best_f, np.nan).astype(np.float32)
 

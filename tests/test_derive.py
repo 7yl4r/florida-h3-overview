@@ -97,7 +97,7 @@ def test_derive_manifest(synth):
     # The overview bundle only carries the bins actually cached.
     assert manifest["overview"]["nBins"] == len(bins_)
     # The manifest records the full method spec string.
-    assert any(m.startswith("harmonic_fscan_v1") for m in manifest["methods"])
+    assert any(m.startswith("harmonic_fscan_v2") for m in manifest["methods"])
     assert [a["key"] for a in manifest["analysis"]] == [
         "trend", "trendz", "amp", "phase", "r2", "anom",
     ]
