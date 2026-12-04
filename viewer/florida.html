@@ -1714,22 +1714,23 @@ function decompositionChart(values, periods, fit, cur){
   const pad=(hi-lo)*0.10, ylo=lo-pad, yhi=hi+pad;
   const X=i=>PL+(n>1?i/(n-1):0)*(W-PL-PR);
   const Y=v=>PT+(yhi-v)/(yhi-ylo)*(H-PT-PB);
-  const time=periods.map(periodTime);
-  const multiYear=new Set(periods.map(p=>p.year)).size>1;
   let g='';
   for(let i=0;i<=4;i++){
     const v=ylo+(yhi-ylo)*i/4, y=Y(v);
     g+=`<line x1="${PL}" y1="${y.toFixed(1)}" x2="${W-PR}" y2="${y.toFixed(1)}" stroke="#2a3040"/>`;
     g+=`<text x="${PL-4}" y="${(y+3).toFixed(1)}" fill="#98a2b8" font-size="8" text-anchor="end">${v.toFixed(2)}</text>`;
   }
-  const stride=Math.max(1,Math.ceil(n/6));
-  for(let i=0;i<n;i+=stride){
-    const label=multiYear?periods[i].date.slice(2,7):periods[i].date.slice(5);
-    g+=`<text x="${X(i).toFixed(1)}" y="${H-PB+12}" fill="#98a2b8" font-size="7.3" text-anchor="middle">${label}</text>`;
-  }
-  if((n-1)%stride){
-    const i=n-1, label=multiYear?periods[i].date.slice(2,7):periods[i].date.slice(5);
-    g+=`<text x="${X(i).toFixed(1)}" y="${H-PB+12}" fill="#98a2b8" font-size="7.3" text-anchor="middle">${label}</text>`;
+  // Year axis: a tick where each year's first bin falls, labelled YYYY.  Label
+  // every 1, 2, 5 or 10 years, whichever keeps labels about 24 units apart.
+  const starts=[];
+  periods.forEach((p,i)=>{ if(!starts.length||starts[starts.length-1].year!==p.year) starts.push({year:p.year,i}); });
+  const perYear=(W-PL-PR)/Math.max(starts.length,1);
+  const every=[1,2,5,10].find(k=>k*perYear>=24)||10;
+  for(const {year,i} of starts){
+    const x=X(i).toFixed(1);
+    g+=`<line x1="${x}" y1="${H-PB}" x2="${x}" y2="${H-PB+3}" stroke="#3a4152"/>`;
+    if(year%every===0 || starts.length===1)
+      g+=`<text x="${x}" y="${H-PB+12}" fill="#98a2b8" font-size="7.3" text-anchor="middle">${year}</text>`;
   }
 
   let fitted='', trend='';
