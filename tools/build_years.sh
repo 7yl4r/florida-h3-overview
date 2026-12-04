@@ -13,7 +13,7 @@ set -u
 
 PY="${PY:-/home/tylar/miniconda3/bin/python}"
 RUNNER="florida_h3.run"
-LOG="${LOG:-data/florida/build.log}"
+LOG="${LOG:-}"
 COOLDOWN="${COOLDOWN:-600}"          # seconds between relaunches
 MAX_RELAUNCHES="${MAX_RELAUNCHES:-120}"
 STAGNANT_LIMIT="${STAGNANT_LIMIT:-6}"  # stop if this many relaunches add nothing
@@ -21,6 +21,9 @@ CAMPAIGN="${CAMPAIGN:-campaigns/florida-south.json}"
 STAGES="${STAGES:-grid,stac,mosaic,h3,product}"
 
 cd "$(dirname "$0")/.." || exit 1
+
+DATA_ROOT="$(PYTHONPATH=src "$PY" -c "import sys; from florida_h3.campaign import Campaign; print(Campaign.load(sys.argv[1]).data_root)" "$CAMPAIGN")" || exit 1
+LOG="${LOG:-$DATA_ROOT/build.log}"
 mkdir -p "$(dirname "$LOG")"
 
 count_years_done() {
@@ -35,7 +38,7 @@ print(*build, sep="\n")
 PYEOF
   ); do
     need=$((need + 1))
-    if [ -f "data/florida/product/$y/manifest.json" ]; then
+    if [ -f "$DATA_ROOT/product/$y/manifest.json" ]; then
       have=$((have + 1))
     fi
   done

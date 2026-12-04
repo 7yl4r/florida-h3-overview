@@ -47,6 +47,27 @@ def compute_indices(refl: dict[str, np.ndarray],
                 out[name] = np.where(
                     ok & np.isfinite(num), num / np.where(ok, den, 1.0), np.nan
                 ).astype(np.float32)
+        elif spec["kind"] == "adjusted":
+            # Standard soil/water-adjusted form: (1+L)(a-c)/(a+c+L).
+            a, c = spec["bands"]
+            L = float(spec["L"])
+            num = (refl[a] - refl[c]) * (1.0 + L)
+            den = refl[a] + refl[c] + L
+            ok = np.abs(den) > RATIO_EPS
+            with np.errstate(invalid="ignore", divide="ignore"):
+                out[name] = np.where(
+                    ok & np.isfinite(num), num / np.where(ok, den, 1.0), np.nan
+                ).astype(np.float32)
+        elif spec["kind"] == "baseline_ratio":
+            # (a - base)/(c - base), defined only where c is above the base.
+            a, c, base = spec["bands"]
+            num = refl[a] - refl[base]
+            den = refl[c] - refl[base]
+            ok = den > RATIO_EPS
+            lo, hi = spec.get("clip", (-np.inf, np.inf))
+            with np.errstate(invalid="ignore", divide="ignore"):
+                v = np.where(ok & np.isfinite(num), num / np.where(ok, den, 1.0), np.nan)
+            out[name] = np.clip(v, lo, hi).astype(np.float32)
         else:  # pragma: no cover - guarded by constants
             raise ValueError(f"unknown index kind {spec['kind']!r} for {name!r}")
     return out

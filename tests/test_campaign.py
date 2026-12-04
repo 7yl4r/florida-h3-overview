@@ -7,7 +7,7 @@ CAMPAIGN = "campaigns/florida-south.json"
 
 def test_campaign_loads():
     c = Campaign.load(CAMPAIGN)
-    assert c.name == "Southern Florida and Florida EEZ"
+    assert c.name == "Southern Florida and coastal waters"
     assert c.slug == "florida-south"
     assert c.crs == "EPSG:3086"
     assert c.pixel_size == 90
@@ -21,15 +21,15 @@ def test_campaign_loads():
 
 def test_campaign_hash_and_area():
     c = Campaign.load(CAMPAIGN)
-    assert c.hash == "63bf8c15e5bfc24a"
-    assert c.aoi_hash == "84627e8785367888"
-    assert c.area_km2 == 239655.23
+    assert c.hash == "bd0f509ce9d76265"
+    assert c.aoi_hash == "bdd983b50a93072b"
+    assert c.area_km2 == 109112.41
 
 
 def test_campaign_summary():
     c = Campaign.load(CAMPAIGN)
     s = c.summary()
-    assert "239,655 km" in s
+    assert "109,112 km" in s
     assert "EPSG:3086 @ 90 m" in s
     assert "res (7, 8)" in s
     assert "2000-2026" in s

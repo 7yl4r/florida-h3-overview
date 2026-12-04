@@ -1,7 +1,7 @@
 # Florida H3 Overview
 
-Southern half of Florida plus Florida EEZ waters — an H3 hexagon time-series
-overview application.
+Southern Florida, from Tampa Bay south, plus 20 miles of coastal water: an
+H3 hexagon time-series overview application.
 
 This repository is intentionally separate from the frozen Rookery Bay pilot at
 `../h3lab`. The pilot stays live and unchanged at `26c042f`; no more production
@@ -11,9 +11,10 @@ pushes are planned.
 
 ## Scope
 
-Southern half of Florida (boundary at 27.4°N) plus Florida EEZ waters, as a
-single polygon AOI computed in EPSG:3086 (Florida Albers). The committed AOI
-covers ~239,655 km² (land ~42,694 km², EEZ ~197,462 km²).
+Florida south of 28.2° N, which takes in all of Tampa Bay, plus a 20
+statute-mile offshore buffer. The AOI is computed in EPSG:3086 (Florida
+Albers) and covers ~109,112 km², of which ~62,364 km² is land. It is a
+MultiPolygon: the mainland and Keys, plus the Dry Tortugas.
 
 ## Status
 
@@ -90,28 +91,50 @@ These are computed per cell from the band means:
 | NDWI (McFeeters 1996) | green, NIR | open water |
 | MNDWI (Xu 2006) | green, SWIR1 | open water |
 | NDMI | NIR, SWIR1 | canopy moisture |
-| NBR | red, SWIR2 | burn / bare substrate |
 | SAVI (L = 0.2) | NIR, red | soil-adjusted greenness |
+| WAVI (Villa et al. 2014) | NIR, blue | seagrass and other aquatic vegetation |
+| MVI (Baloloy et al. 2020) | NIR, SWIR1, green | mangrove |
+
+- **WAVI:** the Water Adjusted Vegetation Index, 1.5·(NIR − blue)/(NIR + blue
+  + 0.5). It is a per-pixel formula with no depth correction, so over
+  submerged vegetation it also responds to water depth and turbidity.
+- **MVI:** the Mangrove Vegetation Index, (NIR − green)/(SWIR1 − green). It is
+  undefined (missing) where SWIR1 is not above green, which includes open
+  water. Values are clipped to [−2, 20]; mangroves typically score about 4.5
+  and above.
 
 ### Area of interest
 
-`campaigns/florida-south.geojson` is built by `tools/make_aoi.py` from two
-inputs:
+`campaigns/florida-south.geojson` is built by `tools/make_aoi.py` from the
+U.S. Census 2024 1:500k state boundary (`cb_2024_us_state_500k`). The AOI is
+Florida land south of 28.2° N plus a 20 statute-mile (32.2 km) buffer around
+that coastline, clipped at 28.2° N. The 20-mile buffer stays well inside U.S.
+waters, so no EEZ clip is needed. The input file is not committed; the
+generated AOI is.
 
-- the U.S. Census 2024 1:500k state boundary (`cb_2024_us_state_500k`)
-- the U.S. EEZ polygon
+The previous AOI (land south of 27.4° N plus a 10 km buffer and the U.S. EEZ
+within 200 nm) is kept in `campaigns/build/florida-south-v1.*`. Its per-bin
+H3 cache is reused for the cells inside both AOIs.
 
-The AOI is southern Florida land, plus a 10 km coastal buffer, plus the part
-of the U.S. EEZ within 200 nautical miles of Florida. It is clipped at
-27.4° N. Intersecting with the U.S. EEZ keeps the AOI out of Bahamian and
-Cuban waters. The input files are not committed; the generated AOI is.
+### How the current AOI was built
+
+Each 90 m pixel's median depends only on the scenes that cover that pixel,
+and every campaign here shares one CRS-origin-aligned raster. A cell wholly
+inside two AOIs therefore gets the same values from either build. So the
+current cache is assembled rather than rebuilt from scratch:
+
+1. Cells inside the v1 AOI come from the v1 cache (`data/florida-v1`).
+2. Cells north of 27.3° N come from a fresh build of
+   `campaigns/build/florida-north-strip.json` (`data/florida-strip`).
+3. `tools/merge_h3_cache.py` writes the combined cache under `data/florida`
+   and compares every cell the two sources share (27.3–27.4° N) as a check.
 
 ### Products
 
 | Product | Detail |
 |---|---|
-| Res-7 overview | 48,472 cells (deployed) |
-| Res-8 detail | 341,671 cells in 170 res-4 regions (local only) |
+| Res-7 overview | 22,741 cells (deployed) |
+| Res-8 detail | 161,124 cells in res-4 regions (local only) |
 | Whole-record layer | per-cell trend, harmonic season fit, record means and standard deviations of every band and index, and a detected break (`harmonic_fscan_v2`) |
 | Per-bin series | the full series behind the whole-record layer, sharded by region |
 

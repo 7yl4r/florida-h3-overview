@@ -12,8 +12,8 @@ def test_build_grids_counts():
     c = Campaign.load(CAMPAIGN)
     grids = build_grids(c, resolutions=(7, 8))
     assert set(grids) == {7, 8}
-    assert len(grids[7]) == 48472
-    assert len(grids[8]) == 341671
+    assert len(grids[7]) == 22741
+    assert len(grids[8]) == 161124
 
 
 def test_grid_centroids_and_areas():
@@ -30,7 +30,7 @@ def test_grid_centroids_and_areas():
 def test_res6_grid():
     c = Campaign.load(CAMPAIGN)
     g = build_grids(c, resolutions=(6,))[6]
-    assert len(g) == 6790
+    assert len(g) == 3139
 
 
 def test_grid_summary():
@@ -39,7 +39,7 @@ def test_grid_summary():
     s = grid_summary(c, grids)
     assert s["campaign"] == "florida-south"
     assert s["aoi_hash"] == c.aoi_hash
-    assert s["resolutions"]["7"]["cells"] == 48472
+    assert s["resolutions"]["7"]["cells"] == 22741
 
 
 def test_bbox_matches_aoi():

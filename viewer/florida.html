@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Southern Florida &amp; EEZ &mdash; H3 hexagon time series</title>
+<title>Southern Florida &amp; coastal waters &mdash; H3 hexagon time series</title>
 
 <link rel="stylesheet" href="https://esm.sh/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
 
@@ -142,7 +142,7 @@ input[type=range]{accent-color:var(--accent)}
 <div id="map"></div>
 
 <div id="bar">
-  <h1>Southern Florida &amp; EEZ <small id="srcline"></small></h1>
+  <h1>Southern Florida <small id="srcline"></small></h1>
   <div class="ctl" id="resctl"><label>Detail</label><select id="resmode">
     <option value="overview" id="resmode-overview">overview</option>
     <option value="regions" id="resmode-regions">regions</option></select></div>
@@ -259,7 +259,8 @@ function rampColor(t,stops){
 }
 const BAND_SPAN = {blue:0.20, green:0.30, red:0.30, nir:0.60, swir1:0.50, swir2:0.40};
 RAMPS.spec=[[12,14,22],[58,62,84],[128,132,150],[232,222,192]];
-const DOMAIN_RAMP = {greenness:'veg','open water':'water','canopy moisture':'frac','burn / bare substrate':'fire'};
+const DOMAIN_RAMP = {greenness:'veg','open water':'water','canopy moisture':'frac','burn / bare substrate':'fire',
+  'aquatic vegetation':'veg',mangrove:'veg'};
 function spec(k){ return (S.manifest.index_specs||{})[k]||{}; }
 function idxRange(k){ const r=spec(k).range; return r||[-1,1]; }
 function idxRamp(k){ const dom=spec(k).domain; return RAMPS[DOMAIN_RAMP[dom]||'veg']; }
@@ -276,7 +277,7 @@ function monthName(m){ return MONTHS[clamp(Math.round(m)-1,0,11)]; }
 const BAND_COLORS = {blue:'#4d8dfa',green:'#31c275',red:'#f4574f',nir:'#e8499f',swir1:'#b25ff0',swir2:'#5f7cf2'};
 function bandColor(b){ return BAND_COLORS[b]||'#9aa4bb'; }
 function bandLabel(b){ const i=(S.manifest.band_info||{})[b]; return i?`${i.label} ${i.nm}nm`:b; }
-const INDEX_COLORS = {ndvi:'#7fd4a1',ndwi:'#6aa9e0',mndwi:'#b48ee0',ndmi:'#e0c060',nbr:'#e07a6a',savi:'#5fd0d0'};
+const INDEX_COLORS = {ndvi:'#7fd4a1',ndwi:'#6aa9e0',mndwi:'#b48ee0',ndmi:'#e0c060',savi:'#5fd0d0',wavi:'#4fb39a',mvi:'#9ccf5a'};
 
 /* ---------------------------------------------------------------- load */
 async function fetchJSON(url){
@@ -696,7 +697,11 @@ function defaultRange(){
   }else if(S.mode==='stability'){
     r=extent(cell[`std.${idx}`]||cell.ndvi_std);
   }else if(S.mode.startsWith('analysis:')){
-    r=analysisSpec(S.mode.slice('analysis:'.length)).range||[0,1];
+    const akey=S.mode.slice('analysis:'.length);
+    r=analysisSpec(akey).range||[0,1];
+    // Trend and amplitude are in index units; their defaults assume a
+    // [-1, 1] index, so scale them to wider indices such as MVI.
+    if(akey==='trend'||akey==='amp'){ const ir=idxRange(idx), f=(ir[1]-ir[0])/2; r=[r[0]*f,r[1]*f]; }
   }else r=[0,1];
   if(!(r[1]>r[0])) r=[r[0], r[0]+1];
   defaultRangeCache={key, ov:S.overview, r};

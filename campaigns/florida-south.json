@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "name": "Southern Florida and Florida EEZ",
+  "name": "Southern Florida and coastal waters",
   "slug": "florida-south",
-  "description": "Southern half of Florida, including state waters and the Florida EEZ, as a campaign-driven H3 overview. The AOI is a polygon, not a bounding box.",
+  "description": "Florida south of 28.2 N (all of Tampa Bay) plus a 20 statute-mile offshore buffer, as a campaign-driven H3 overview. The AOI is a polygon, not a bounding box.",
   "aoi": {
     "path": "florida-south.geojson",
     "buffer_km": 0
@@ -29,7 +29,12 @@
   "sources": {
     "stac_endpoint": "https://planetarycomputer.microsoft.com/api/stac/v1",
     "collection": "landsat-c2-l2",
-    "platforms": ["landsat-5", "landsat-7", "landsat-8", "landsat-9"]
+    "platforms": [
+      "landsat-5",
+      "landsat-7",
+      "landsat-8",
+      "landsat-9"
+    ]
   },
   "processing": {
     "min_valid_fraction": 0.25,

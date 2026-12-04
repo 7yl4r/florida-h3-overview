@@ -69,14 +69,6 @@ INDEX_SPECS = {
         "domain": "canopy moisture",
         "desc": "Normalised Difference Moisture Index",
     },
-    "nbr": {
-        "label": "NBR",
-        "kind": "ratio",
-        "bands": ("red", "swir2"),
-        "range": (-1, 1),
-        "domain": "burn / bare substrate",
-        "desc": "Normalised Burn Ratio (Key & Benson)",
-    },
     "savi": {
         "label": "SAVI",
         "kind": "savi",
@@ -85,6 +77,28 @@ INDEX_SPECS = {
         "range": (-1.5, 1.5),
         "domain": "greenness, soil adjusted",
         "desc": "Soil-Adjusted Vegetation Index, L=0.2",
+    },
+    "wavi": {
+        "label": "WAVI",
+        "kind": "adjusted",
+        "bands": ("nir", "blue"),
+        "L": 0.5,
+        # Display range: water sits near -0.2..0, vegetated land 0.1..0.45.
+        "range": (-0.25, 0.5),
+        "domain": "aquatic vegetation",
+        "desc": "Water Adjusted Vegetation Index, L=0.5, for submerged and "
+                "floating vegetation such as seagrass (Villa et al. 2014)",
+    },
+    "mvi": {
+        "label": "MVI",
+        "kind": "baseline_ratio",
+        "bands": ("nir", "swir1", "green"),
+        "clip": (-2, 20),
+        "range": (0, 12),
+        "domain": "mangrove",
+        "desc": "Mangrove Vegetation Index, (NIR - green)/(SWIR1 - green) "
+                "(Baloloy et al. 2020). Undefined where SWIR1 is not above "
+                "green, which includes open water; clipped to [-2, 20]",
     },
 }
 

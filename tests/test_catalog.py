@@ -25,7 +25,7 @@ def test_build_catalog_structure():
     assert cat["slug"] == "florida-south"
     assert cat["campaign_hash"] == c.hash
     assert cat["aoi_hash"] == c.aoi_hash
-    assert cat["aoi_geojson"]["type"] == "Polygon"
+    assert cat["aoi_geojson"]["type"] in ("Polygon", "MultiPolygon")
     assert "2017" in cat["years"]
     entry = cat["years"]["2017"]
     assert entry["stale"] is False
