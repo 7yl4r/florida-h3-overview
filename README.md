@@ -35,6 +35,102 @@ data/        Generated products and caches (gitignored)
 dist/        Deploy staging (gitignored)
 ```
 
+## Source data
+
+### Imagery
+
+All imagery is **Landsat Collection 2 Level-2 surface reflectance**
+(`landsat-c2-l2`) from the
+[Microsoft Planetary Computer STAC API](https://planetarycomputer.microsoft.com/api/stac/v1).
+These are USGS atmospherically corrected scenes with 30 m pixels. Asset URLs
+are signed by Planetary Computer, and the signatures expire after about 45
+minutes; the mosaic step re-signs them as needed. No account or key is
+required.
+
+| Platform | Sensor | Years used | Scenes |
+|---|---|---|---|
+| Landsat 5 | TM | 2000–2011 | 3,509 |
+| Landsat 7 | ETM+ | 2000–2023 | 6,552 |
+| Landsat 8 | OLI/TIRS | 2013–2026 | 5,098 |
+| Landsat 9 | OLI-2/TIRS-2 | 2021–2026 | 1,828 |
+
+That is 16,987 distinct scenes from 2000 through November 2026, counting only
+scenes that intersect the AOI and have scene cloud cover ≤ 85%.
+
+Six bands are used: blue, green, red, NIR, SWIR1 and SWIR2. Centre wavelengths
+are 482, 562, 655, 865, 1610 and 2200 nm. TM/ETM+ and OLI asset names differ
+(for example, `nir` versus `nir08`), and `constants.py` maps them to one set.
+Digital numbers are converted to reflectance with the Collection 2 scaling
+`DN × 0.0000275 − 0.2`.
+
+### Masking and compositing
+
+- **Pixel mask:** the `QA_PIXEL` band. A pixel is dropped if it is flagged as
+  fill, dilated cloud, cirrus, cloud, cloud shadow or snow/ice. A scene whose
+  QA band cannot be read is dropped entirely.
+- **Time bins:** 16-day bins counted from 2000-01-01, 617 bins in total.
+- **Mosaic:** each bin is a per-pixel median of every unmasked scene in it, on
+  an EPSG:3086 (Florida Albers) grid. The grid is 90 m for the res-7 overview
+  and 30 m for res-8 detail.
+- **Hex values:** each H3 cell takes the mean of the mosaic pixels inside it.
+  A pixel counts only if it is valid in all six bands. A cell counts as
+  observed in a bin only if at least 25% of its pixels are valid; otherwise the
+  bin is missing for that cell.
+- **Unused settings:** `max_pixel_cloud` and `max_scenes_per_composite` in the
+  campaign file are recorded in product metadata but are not applied by the
+  current pipeline.
+
+### Indices
+
+These are computed per cell from the band means:
+
+| Index | Bands | Measures |
+|---|---|---|
+| NDVI | NIR, red | greenness |
+| NDWI (McFeeters 1996) | green, NIR | open water |
+| MNDWI (Xu 2006) | green, SWIR1 | open water |
+| NDMI | NIR, SWIR1 | canopy moisture |
+| NBR | red, SWIR2 | burn / bare substrate |
+| SAVI (L = 0.2) | NIR, red | soil-adjusted greenness |
+
+### Area of interest
+
+`campaigns/florida-south.geojson` is built by `tools/make_aoi.py` from two
+inputs:
+
+- the U.S. Census 2024 1:500k state boundary (`cb_2024_us_state_500k`)
+- the U.S. EEZ polygon
+
+The AOI is southern Florida land, plus a 10 km coastal buffer, plus the part
+of the U.S. EEZ within 200 nautical miles of Florida. It is clipped at
+27.4° N. Intersecting with the U.S. EEZ keeps the AOI out of Bahamian and
+Cuban waters. The input files are not committed; the generated AOI is.
+
+### Products
+
+| Product | Detail |
+|---|---|
+| Res-7 overview | 48,472 cells (deployed) |
+| Res-8 detail | 341,671 cells in 170 res-4 regions (local only) |
+| Whole-record layer | per-cell trend, harmonic season fit, record means and standard deviations of every band and index, and a detected break (`harmonic_fscan_v2`) |
+| Per-bin series | the full series behind the whole-record layer, sharded by region |
+
+Event markers (Hurricanes Irma and Ian, and the 2020 COVID-19 shutdown) come
+from the campaign file.
+
+### Known caveats
+
+- **Sensor change:** Landsat 7 ETM+ and Landsat 8 OLI are not
+  cross-calibrated in this pipeline. When Landsat 8 enters in 2013, it
+  produces a step that shows up as a positive NDVI "trend" over open water,
+  and many detected breaks fall in 2013.
+- **Landsat 7 stripes:** since May 2003, Landsat 7 scenes have had
+  scan-line-corrector-off gaps. The median compositing fills most of these
+  where other scenes overlap.
+- **Thin coverage:** many offshore cells are cloud-masked in most bins, so
+  their whole-record statistics rest on fewer observations. The inspector
+  shows the observation count for each cell.
+
 ## Data
 
 Generated data belongs under `data/florida/` and is not committed. The catalog
