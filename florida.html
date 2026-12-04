@@ -156,6 +156,7 @@ input[type=range]{accent-color:var(--accent)}
     <select id="analysisidx"></select></div>
   <div class="ctl"><label>Opacity</label><input type="range" id="opacity" min="15" max="100" value="85" style="width:96px" /></div>
   <div class="spacer"></div>
+  <div class="ctl"><label>Hexes</label><button id="hexes" class="on">on</button></div>
   <div class="ctl"><label>Satellite</label><button id="basemap" class="on">on</button></div>
 </div>
 
@@ -217,7 +218,7 @@ const S={
   mode:'analysis:trend',
   changeMetric:'date',
   analysisIdx:'ndvi',
-  opacity:85, satellite:true, selected:null,
+  opacity:85, satellite:true, hexes:true, selected:null,
   ranges:{},                  // rangeKey() -> [lo,hi] colour-bar overrides
   extremes:[],
   exSort:{}   // per list key: 'desc' (largest first) or 'asc' (smallest first)
@@ -926,12 +927,13 @@ function dropBasemap(why){
 }
 function applyResMode(){
   if(!S.map||!S.map.getLayer('ov-fill')) return;
-  const showOv = S.resMode==='overview';
-  const showRg = S.resMode==='regions';
-  S.map.setLayoutProperty('ov-fill','visibility',showOv?'visible':'none');
-  S.map.setLayoutProperty('ov-line','visibility',showOv?'visible':'none');
-  S.map.setLayoutProperty('rg-fill','visibility',showRg?'visible':'none');
-  S.map.setLayoutProperty('rg-line','visibility',showRg?'visible':'none');
+  const showOv = S.hexes && S.resMode==='overview';
+  const showRg = S.hexes && S.resMode==='regions';
+  const vis=(ids,on)=>ids.forEach(id=>{ if(S.map.getLayer(id)) S.map.setLayoutProperty(id,'visibility',on?'visible':'none'); });
+  vis(['ov-fill','ov-line'],showOv);
+  vis(['rg-fill','rg-line'],showRg);
+  // The selection outline goes with the hex layer.
+  vis(SEL_LAYERS,S.hexes);
 }
 function fitToData(){
   const b=S.manifest.bbox;
@@ -1820,6 +1822,13 @@ function bind(){
     S.opacity=Number(e.target.value);
     if(S.map&&S.map.getLayer('ov-fill')) S.map.setPaintProperty('ov-fill','fill-opacity',S.opacity/100);
     if(S.map&&S.map.getLayer('rg-fill')) S.map.setPaintProperty('rg-fill','fill-opacity',S.opacity/100);
+  };
+  $('#hexes').onclick=()=>{
+    S.hexes=!S.hexes;
+    const b=$('#hexes');
+    b.classList.toggle('on',S.hexes);
+    b.textContent=S.hexes?'on':'off';
+    applyResMode();
   };
   $('#basemap').onclick=()=>{
     S.satellite=!S.satellite;
