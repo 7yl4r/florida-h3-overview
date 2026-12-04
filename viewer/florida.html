@@ -71,6 +71,10 @@ input[type=range]{accent-color:var(--accent)}
   background:rgba(18,20,26,.94);border:1px solid var(--line);border-radius:10px;
   padding:9px 12px;backdrop-filter:blur(8px);max-height:46vh;overflow-y:auto;display:none}
 #extremes h3{margin:0 0 6px;font-size:10.5px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted)}
+.exsort{display:flex;gap:2px;margin:0 0 7px;background:var(--panel2);border-radius:6px;padding:2px}
+.exsort button{flex:1;border:0;background:none;color:var(--muted);font:inherit;font-size:10.5px;
+  padding:3px 0;border-radius:4px;cursor:pointer}
+.exsort button.on{background:#2b3140;color:#e6eaf2}
 .ex{cursor:pointer;padding:3px 5px;border-radius:5px;display:flex;gap:7px;align-items:center}
 .ex:hover{background:var(--panel2)}
 .ex .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;
@@ -215,7 +219,8 @@ const S={
   analysisIdx:'ndvi',
   opacity:85, satellite:true, selected:null,
   ranges:{},                  // rangeKey() -> [lo,hi] colour-bar overrides
-  extremes:[]
+  extremes:[],
+  exSort:{}   // per list key: 'desc' (largest first) or 'asc' (smallest first)
 };
 const MAX_SHARDS = 24;
 let FC7 = { type: 'FeatureCollection', features: [] };
@@ -1201,6 +1206,29 @@ function analysisValue(key,v){
   return String(v);
 }
 
+// Headings for the non-default direction of each ranked list.
+const RANK_FLIP={trend:'steepest increase', trendz:'steepest significant increase',
+  amp:'smallest seasonal swing', phase:'earliest seasonal peak', r2:'most predictable record',
+  anom:'calmest record', change:'weakest breaks'};
+function exSortControl(listKey, dir){
+  return `<div class="exsort" data-key="${listKey}">`+
+    `<button data-dir="desc" class="${dir==='desc'?'on':''}">largest</button>`+
+    `<button data-dir="asc" class="${dir==='asc'?'on':''}">smallest</button></div>`;
+}
+function bindExtremes(el, top){
+  el.querySelectorAll('.exsort button').forEach(b=>{
+    b.onclick=()=>{ S.exSort[b.parentNode.dataset.key]=b.dataset.dir; buildExtremes(); };
+  });
+  el.querySelectorAll('.ex').forEach(x=>{
+    x.onclick=()=>{
+      const r=top[Number(x.dataset.i)];
+      if(!r) return;
+      selectCell(r.id,S.resMode==='overview'?'ov':'rg');
+      S.map.flyTo({center:[r.block.lon[r.c],r.block.lat[r.c]],zoom:13.5,duration:900});
+    };
+  });
+}
+
 function buildExtremes(){
   const el=$('#extremes');
   if(!isChangeMode()&&!S.mode.startsWith('analysis:')){
@@ -1224,22 +1252,20 @@ function buildExtremes(){
         rows.push({v, id:block.ids[c], block, c});
       }
     }
-    rows.sort(sp.rank==='desc'?(a,b)=>b.v-a.v:(a,b)=>a.v-b.v);
+    const defDir=sp.rank==='desc'?'desc':'asc';
+    const dir=S.exSort[key]||defDir;
+    rows.sort(dir==='desc'?(a,b)=>b.v-a.v:(a,b)=>a.v-b.v);
     const top=rows.slice(0,20);
-    el.innerHTML=`<h3>${sp.rankLabel||sp.label} · ${idxLabel(S.analysisIdx)}
+    const title=dir===defDir?(sp.rankLabel||sp.label)
+      :(RANK_FLIP[key]||`${sp.label}, ${dir==='desc'?'largest':'smallest'} first`);
+    el.innerHTML=`<h3>${title} · ${idxLabel(S.analysisIdx)}
       <br><span style="font-weight:400;text-transform:none;letter-spacing:0">whole record</span></h3>`+
+      exSortControl(key,dir)+
       (top.length?top.map((r,n)=>`<div class="ex" data-i="${n}">
           <span style="color:var(--muted);min-width:15px">${n+1}</span>
           <span class="nm">${r.id}</span><span class="vl">${analysisValue(key,r.v)}</span></div>`).join('')
         :'<div style="color:var(--muted)">no fitted cells at this detail</div>');
-    el.querySelectorAll('.ex').forEach(x=>{
-      x.onclick=()=>{
-        const r=top[Number(x.dataset.i)];
-        if(!r) return;
-        selectCell(r.id,S.resMode==='overview'?'ov':'rg');
-        S.map.flyTo({center:[r.block.lon[r.c],r.block.lat[r.c]],zoom:13.5,duration:900});
-      };
-    });
+    bindExtremes(el, top);
     return;
   }
 
@@ -1256,21 +1282,16 @@ function buildExtremes(){
       rows.push({v, id:block.ids[c], block, c});
     }
   }
-  rows.sort((a,b)=>b.v-a.v);
+  const dir=S.exSort.change||'desc';
+  rows.sort(dir==='desc'?(a,b)=>b.v-a.v:(a,b)=>a.v-b.v);
   const top=rows.slice(0,20);
-  el.innerHTML=`<h3>strongest breaks
+  el.innerHTML=`<h3>${dir==='desc'?'strongest breaks':RANK_FLIP.change}
       <br><span style="font-weight:400;text-transform:none;letter-spacing:0">whole record</span></h3>`+
+    exSortControl('change',dir)+
     (top.length?top.map((r,n)=>`<div class="ex" data-i="${n}">
         <span class="nm">${r.id}</span><span class="vl">${r.v.toFixed(1)}</span></div>`).join('')
       :'<div style="color:var(--muted)">no detected breaks at this detail</div>');
-  el.querySelectorAll('.ex').forEach(x=>{
-    x.onclick=()=>{
-      const r=top[Number(x.dataset.i)];
-      if(!r) return;
-      selectCell(r.id,S.resMode==='overview'?'ov':'rg');
-      S.map.flyTo({center:[r.block.lon[r.c],r.block.lat[r.c]],zoom:13.5,duration:900});
-    };
-  });
+  bindExtremes(el, top);
 }
 
 
