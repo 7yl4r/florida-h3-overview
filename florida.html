@@ -87,6 +87,7 @@ input[type=range]{accent-color:var(--accent)}
 .narr{background:var(--panel2);border-left:3px solid var(--accent);border-radius:0 7px 7px 0;
   padding:9px 11px;margin:0 0 12px;font-size:12.5px}
 .narr b{color:var(--accent)}
+.lc{text-transform:none}
 .sect{margin:14px 0 6px;font-size:10.5px;text-transform:uppercase;letter-spacing:.7px;
   color:var(--muted);border-top:1px solid var(--line);padding-top:9px}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:7px 12px;margin:7px 0}
@@ -1096,7 +1097,7 @@ function buildLegend(){
       ${key==='phase'?'<div class="rlabels"><span>Jan</span><span>Dec</span></div>':rangeControls()}
       <div class="hintline">${sp.desc||''}${extra}</div>`;
   }else if(S.mode==='stability'){
-    html=`<h3>record variability (&sigma;) &middot; ${idxLabel(S.analysisIdx)}</h3>
+    html=`<h3>record variability (<span class="lc">&sigma;</span>) &middot; ${idxLabel(S.analysisIdx)}</h3>
       <div class="ramp" style="background:linear-gradient(90deg,${RAMPS.stab.map(hex).join(',')})"></div>
       ${rangeControls()}
       <div class="hintline">Record standard deviation of ${idxLabel(S.analysisIdx)}. High
@@ -1564,7 +1565,7 @@ function renderInspector(id){
     ${recHeat}
     <div class="sub" style="margin:6px 0 0;font-size:10.5px">Colour is each series&rsquo;
       distance from its own record mean, in standard deviations.</div>
-    <div class="sect">spectral profile &mdash; record mean, whisker is &plusmn;1&sigma;</div>
+    <div class="sect">spectral profile &mdash; record mean, whisker is &plusmn;1<span class="lc">&sigma;</span></div>
     ${profile}
     <div class="sub" style="margin:5px 0 0;font-size:10.5px">Band-centre means; the axis
       starts at zero so a dark cell cannot look bright.</div>
@@ -1637,17 +1638,18 @@ function heatmapChart(groups, periods, cur){
   if(cur>=0 && cur<n)
     g+=`<rect x="${(PL+cur*CW+0.5).toFixed(1)}" y="${PT-2}" width="${Math.max(CW-1,1).toFixed(1)}"
           height="${(plotBottom-PT+2).toFixed(1)}" fill="none" stroke="#fff" stroke-width="1" opacity="0.85" rx="1"/>`;
-  const stride=Math.max(1,Math.ceil(n/8));
-  let last=-99;
-  const multiYear=new Set(periods.map(p=>p.year)).size>1;
-  periods.forEach((p,i)=>{
-    const mid=PL+i*CW+CW/2;
-    const forced=i===n-1&&(i-last)>=Math.ceil(stride/2);
-    if(i%stride&&!forced) return;
-    last=i;
-    g+=`<line x1="${mid.toFixed(1)}" y1="${plotBottom}" x2="${mid.toFixed(1)}" y2="${plotBottom+4}" stroke="#3a4152"/>`;
-    g+=`<text x="${mid.toFixed(1)}" y="${H-6}" fill="#98a2b8" font-size="8.5" text-anchor="middle">${multiYear?p.date.slice(0,7):p.date.slice(5)}</text>`;
-  });
+  // Year axis, as in the fit chart: a tick at each year's first bin, labelled
+  // YYYY every 1, 2, 5 or 10 years so labels stay about 24 units apart.
+  const starts=[];
+  periods.forEach((p,i)=>{ if(!starts.length||starts[starts.length-1].year!==p.year) starts.push({year:p.year,i}); });
+  const perYear=(W-PL-PR)/Math.max(starts.length,1);
+  const every=[1,2,5,10].find(k=>k*perYear>=24)||10;
+  for(const {year,i} of starts){
+    const x=(PL+i*CW).toFixed(1);
+    g+=`<line x1="${x}" y1="${plotBottom}" x2="${x}" y2="${plotBottom+3}" stroke="#3a4152"/>`;
+    if(year%every===0 || starts.length===1)
+      g+=`<text x="${x}" y="${H-6}" fill="#98a2b8" font-size="7.3" text-anchor="middle">${year}</text>`;
+  }
   return `<svg class="chart heat" viewBox="0 0 ${W} ${H}">${g}</svg>`+
     `<div class="heatleg"><span>&minus;2&sigma;</span>
       <div class="hlbar">${HEAT_STEPS.map(c=>`<i style="background:${c}"></i>`).join('')}</div>
