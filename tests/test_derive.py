@@ -99,7 +99,7 @@ def test_derive_manifest(synth):
     # The manifest records the full method spec string.
     assert any(m.startswith("harmonic_fscan_v2") for m in manifest["methods"])
     assert [a["key"] for a in manifest["analysis"]] == [
-        "trend", "trendz", "amp", "phase", "r2", "anom",
+        "trend", "trendz", "amp", "phase", "peaks", "r2", "anom",
     ]
     assert (c.derived_dir / "manifest.json").exists()
 

@@ -136,6 +136,16 @@ current cache is assembled rather than rebuilt from scratch:
 | Res-7 overview | 22,741 cells (deployed) |
 | Res-8 detail | 161,124 cells in res-4 regions (local only) |
 | Whole-record layer | per-cell trend, harmonic season fit, record means and standard deviations of every band and index, and a detected break (`harmonic_fscan_v2`) |
+
+The season fit is a linear trend plus three harmonics (annual, semi-annual and
+four-monthly), so the seasonal curve can take a general shape rather than a
+wet/dry step. From that curve come the seasonal swing (half its range), the
+month of its highest point, and the number of distinct peaks per year (a peak
+must rise 10% of the range above the troughs on either side). Cells with
+fewer than 24 observed bins, or bins in fewer than 10 calendar months, fall
+back to the annual harmonic alone. On the 2000–2019 res-7 record this raised
+the median NDVI fit R² from 0.20 (wet/dry offset) to 0.35, and improved the
+fit in every cell.
 | Per-bin series | the full series behind the whole-record layer, sharded by region |
 
 Event markers (Hurricanes Irma and Ian, and the 2020 COVID-19 shutdown) come

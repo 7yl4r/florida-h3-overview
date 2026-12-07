@@ -17,7 +17,10 @@ whose nearest-neighbour choice depends on the output extent, so about 1% of
 pixels pick a neighbouring source pixel.  Cells at a source's own AOI edge
 (different valid fraction) are skipped.  The rest must agree on the observed
 flag, have a median band difference under one Landsat DN step (2.75e-5), and
-stay within MAX_DIFF; otherwise the tool stops.
+have no more than MAX_OUTLIER_RATE of cell-bins beyond MAX_DIFF; otherwise
+the tool stops.  Outliers do occur: a bin whose scene list differs between
+the two builds (a scene dropped as unreadable, or catalogue changes between
+build dates) has a different median there.
 
     PYTHONPATH=src python tools/merge_h3_cache.py \
         --target campaigns/florida-south.json \
@@ -38,7 +41,8 @@ from florida_h3.constants import BANDS
 from florida_h3.grid import build_grids
 
 DN_STEP = 2.75e-5   # one Collection 2 surface-reflectance DN
-MAX_DIFF = 0.05     # largest tolerated cell-mean difference (resampling)
+MAX_DIFF = 0.05     # cell-mean difference counted as an outlier
+MAX_OUTLIER_RATE = 1e-3
 
 
 def _index_map(target_cells, source_cells):
@@ -150,7 +154,10 @@ def main() -> int:
           f"observed-flag mismatches {obs_mismatch}; band difference "
           f"median {med:.2e}, p99 {np.percentile(d, 99) if d.size else 0:.2e}, "
           f"max {worst:.2e}")
-    if obs_mismatch or med > DN_STEP or worst > MAX_DIFF:
+    outliers = int((d > MAX_DIFF).sum())
+    print(f"outliers beyond {MAX_DIFF}: {outliers:,} "
+          f"({outliers / max(d.size, 1):.4%})")
+    if obs_mismatch or med > DN_STEP or outliers > MAX_OUTLIER_RATE * max(d.size, 1):
         print("overlap check FAILED", file=sys.stderr)
         return 2
     return 0

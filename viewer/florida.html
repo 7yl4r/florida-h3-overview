@@ -272,7 +272,7 @@ function analysisSpec(key){
   return analysisSpecs().find(a=>a.key===key)||{};
 }
 const MONTHS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-function monthName(m){ return MONTHS[clamp(Math.round(m)-1,0,11)]; }
+function monthName(m){ return MONTHS[((Math.floor(m)-1)%12+12)%12]; }
 
 const BAND_COLORS = {blue:'#4d8dfa',green:'#31c275',red:'#f4574f',nir:'#e8499f',swir1:'#b25ff0',swir2:'#5f7cf2'};
 function bandColor(b){ return BAND_COLORS[b]||'#9aa4bb'; }
@@ -1208,6 +1208,7 @@ function analysisValue(key,v){
   if(key==='trendz') return (v>=0?'+':'')+v.toFixed(1)+'\u03c3';
   if(key==='amp') return v.toFixed(3);
   if(key==='phase') return monthName(v);
+  if(key==='peaks') return String(Math.round(v));
   if(key==='r2') return v.toFixed(2);
   if(key==='anom') return v.toFixed(1)+'\u03c3';
   return String(v);
@@ -1215,7 +1216,7 @@ function analysisValue(key,v){
 
 // Headings for the non-default direction of each ranked list.
 const RANK_FLIP={trend:'steepest increase', trendz:'steepest significant increase',
-  amp:'smallest seasonal swing', phase:'earliest seasonal peak', r2:'most predictable record',
+  amp:'smallest seasonal swing', phase:'earliest seasonal peak', peaks:'fewest seasonal peaks', r2:'most predictable record',
   anom:'calmest record', change:'weakest breaks'};
 function exSortControl(listKey, dir){
   return `<div class="exsort" data-key="${listKey}">`+
@@ -1340,85 +1341,104 @@ function periodTime(p){
   const y=Number(p&&p.year||0), m=Number(p&&p.month||6);
   return y+(m-0.5)/12;
 }
-function periodWet(p){
-  if(p&&p.season) return p.season==='wet'?1:0;
-  return (p&&p.month>=5&&p.month<=10)?1:0;
-}
-/** Gaussian elimination for a 3x3 system; null if singular. */
-function solve3(A,b){
-  const M=A.map((r,i)=>[...r,b[i]]);
-  for(let c=0;c<3;c++){
+/* Same model and rules as florida_h3.analysis: level + trend + H harmonics,
+ * H=3 when the cell has >=24 composites over >=10 calendar months, else 1. */
+const HARMONICS=3, MIN_HARMONIC_OBS=24, MIN_MONTHS_COVERED=10, SEASON_GRID=73, PEAK_PROMINENCE=0.1;
+
+/** Gauss-Jordan inverse of a small symmetric matrix; null if singular. */
+function invSmall(A){
+  const k=A.length, M=A.map((r,i)=>[...r,...Array.from({length:k},(_,j)=>i===j?1:0)]);
+  for(let c=0;c<k;c++){
     let p=c;
-    for(let r=c+1;r<3;r++) if(Math.abs(M[r][c])>Math.abs(M[p][c])) p=r;
+    for(let r=c+1;r<k;r++) if(Math.abs(M[r][c])>Math.abs(M[p][c])) p=r;
     if(Math.abs(M[p][c])<1e-12) return null;
     [M[c],M[p]]=[M[p],M[c]];
-    for(let r=0;r<3;r++){
+    const d=M[c][c];
+    for(let j=0;j<2*k;j++) M[c][j]/=d;
+    for(let r=0;r<k;r++){
       if(r===c) continue;
-      const f=M[r][c]/M[c][c];
-      for(let k=c;k<4;k++) M[r][k]-=f*M[c][k];
+      const f=M[r][c];
+      if(f) for(let j=0;j<2*k;j++) M[r][j]-=f*M[c][j];
     }
   }
-  return [M[0][3]/M[0][0], M[1][3]/M[1][1], M[2][3]/M[2][2]];
+  return M.map(r=>r.slice(k));
 }
-function inv3(A){
-  const cols=[];
-  for(let j=0;j<3;j++){
-    const e=[0,0,0]; e[j]=1;
-    const x=solve3(A,e); if(!x) return null;
-    cols.push(x);
+function designRow(t, mt, h){
+  const x=[1,t-mt];
+  for(let k=1;k<=h;k++){ x.push(Math.cos(2*Math.PI*k*t), Math.sin(2*Math.PI*k*t)); }
+  return x;
+}
+/** amp, peak month (fractional) and peak count of a fitted seasonal curve. */
+function seasonShape(beta, h){
+  const curve=[];
+  for(let g=0;g<SEASON_GRID;g++){
+    const u=g/SEASON_GRID; let v=0;
+    for(let k=1;k<=h;k++) v+=beta[2*k]*Math.cos(2*Math.PI*k*u)+beta[2*k+1]*Math.sin(2*Math.PI*k*u);
+    curve.push(v);
   }
-  return [[cols[0][0],cols[1][0],cols[2][0]],
-          [cols[0][1],cols[1][1],cols[2][1]],
-          [cols[0][2],cols[1][2],cols[2][2]]];
+  const hi=Math.max(...curve), lo=Math.min(...curve), span=hi-lo;
+  const peak=curve.indexOf(hi);
+  const G=SEASON_GRID, at=i=>curve[((i%G)+G)%G];
+  const maxima=[];
+  for(let g=0;g<G;g++) if(curve[g]>at(g-1)&&curve[g]>=at(g+1)) maxima.push(g);
+  let peaks=span>1e-9?1:0;
+  if(maxima.length>1){
+    let kept=0;
+    maxima.forEach((m,j)=>{
+      const prev=maxima[(j-1+maxima.length)%maxima.length], next=maxima[(j+1)%maxima.length];
+      let lmin=Infinity, rmin=Infinity;
+      for(let g=prev+(prev>=m?-G:0); g<=m; g++) lmin=Math.min(lmin,at(g));
+      for(let g=m; g<=next+(next<=m?G:0); g++) rmin=Math.min(rmin,at(g));
+      if(curve[m]-Math.max(lmin,rmin)>=PEAK_PROMINENCE*span) kept++;
+    });
+    peaks=Math.max(kept,1);
+  }
+  return {amp:span/2, phase:1+12*peak/G, peaks};
 }
 
-/** Same model as florida_h3.analysis: y = a + b (t - mean t) + s * wet.
- *  Recomputed for one cell so the chart can draw the fitted values; the map
+/** Recomputed for one cell so the chart can draw the fitted values; the map
  *  layers use the per-cell scalars computed at export time. */
 function fitCell(values, periods){
   const pts=[], times=periods.map(periodTime);
+  const months=new Set();
   for(let i=0;i<values.length;i++)
-    if(isFinite(values[i])) pts.push({i,v:values[i],t:times[i],w:periodWet(periods[i])});
+    if(isFinite(values[i])){ pts.push({i,v:values[i],t:times[i]}); months.add(Math.min(Math.floor((times[i]-Math.floor(times[i]))*12),11)); }
   const n=pts.length;
   if(n<MIN_FIT_OBS) return null;
-  const mt=pts.reduce((a,p)=>a+p.t,0)/n;
-  const A=[[0,0,0],[0,0,0],[0,0,0]], b=[0,0,0];
+  const h=(n>=MIN_HARMONIC_OBS&&months.size>=MIN_MONTHS_COVERED)?HARMONICS:1;
+  const mt=times.reduce((a,t)=>a+t,0)/times.length;   // centred on all periods, as in Python
+  const k=2+2*h;
+  const A=Array.from({length:k},()=>new Array(k).fill(0)), b=new Array(k).fill(0);
   for(const p of pts){
-    const x=[1,p.t-mt,p.w];
-    for(let i=0;i<3;i++){
-      b[i]+=x[i]*p.v;
-      for(let j=0;j<3;j++) A[i][j]+=x[i]*x[j];
-    }
+    const x=designRow(p.t,mt,h);
+    for(let i=0;i<k;i++){ b[i]+=x[i]*p.v; for(let j=0;j<k;j++) A[i][j]+=x[i]*x[j]; }
   }
-  const beta=solve3(A,b);
-  if(!beta) return null;
+  const inv=invSmall(A);
+  if(!inv) return null;
+  const beta=inv.map(r=>r.reduce((a,v,j)=>a+v*b[j],0));
+  const f=t=>designRow(t,mt,h).reduce((a,v,j)=>a+v*beta[j],0);
 
   let sse=0, sy=0;
-  for(const p of pts){
-    const f=beta[0]+beta[1]*(p.t-mt)+beta[2]*p.w;
-    sse+=(p.v-f)**2; sy+=p.v;
-  }
+  for(const p of pts){ sse+=(p.v-f(p.t))**2; sy+=p.v; }
   const mean=sy/n;
   let sst=0;
   for(const p of pts) sst+=(p.v-mean)**2;
-  const df=n-3;
+  const df=n-k;
   const sigma=df>0?Math.sqrt(sse/df):NaN;
-  const inv=inv3(A);
-  const se=inv?Math.sqrt(Math.max(0,sigma*sigma*inv[1][1])):NaN;
+  const se=Math.sqrt(Math.max(0,sigma*sigma*inv[1][1]));
 
   const fitted=new Float64Array(values.length).fill(NaN);
   let anom=NaN, anomIdx=-1;
   for(let i=0;i<values.length;i++){
-    const f=beta[0]+beta[1]*(times[i]-mt)+beta[2]*periodWet(periods[i]);
-    fitted[i]=f;
+    fitted[i]=f(times[i]);
     if(isFinite(values[i]) && isFinite(sigma) && sigma>1e-12){
-      const z=Math.abs(values[i]-f)/sigma;
+      const z=Math.abs(values[i]-fitted[i])/sigma;
       if(!isFinite(anom) || z>anom){ anom=z; anomIdx=i; }
     }
   }
-  return {n, beta, my:mt, times, trend:beta[1], amp:Math.abs(beta[2])/2,
-          phase:beta[2]>=0?8:1, r2:sst>1e-12?1-sse/sst:NaN,
-          se, trendz:se>1e-12?beta[1]/se:NaN, sigma,
+  const shape=seasonShape(beta,h);
+  return {n, h, beta, my:mt, times, trend:beta[1], amp:shape.amp, phase:shape.phase, peaks:shape.peaks,
+          r2:sst>1e-12?1-sse/sst:NaN, se, trendz:se>1e-12?beta[1]/se:NaN, sigma,
           fitted, anom, anomIdx};
 }
 
@@ -1539,6 +1559,7 @@ function renderInspector(id){
   const metricOr=(metric,fallback)=>{ const v=av(`${metric}.${idx}`); return isFinite(v)?v:(fit?fallback:NaN); };
   const trendV=metricOr('trend',fit&&fit.trend), trendzV=metricOr('trendz',fit&&fit.trendz);
   const ampV=metricOr('amp',fit&&fit.amp), phaseV=metricOr('phase',fit&&fit.phase);
+  const peaksV=metricOr('peaks',fit&&fit.peaks);
   const r2V=metricOr('r2',fit&&fit.r2), anomV=metricOr('anom',fit&&fit.anom);
   // anomp indexes the whole-record periods, which the series shares.
   const anomRaw=Araw[`anomp.${idx}`];
@@ -1550,14 +1571,15 @@ function renderInspector(id){
         <div class="kv"><span>trend</span><b>${fmt(trendV,4)}/yr</b></div>
         <div class="kv"><span>significance</span><b>${fmt(trendzV,1)}&sigma;</b></div>
         <div class="kv"><span>seasonal swing</span><b>&plusmn;${fmt(ampV,3)}</b></div>
-        <div class="kv"><span>peak season</span><b>${isFinite(phaseV)?monthName(phaseV):'—'}</b></div>
+        <div class="kv"><span>seasonal peak</span><b>${isFinite(phaseV)?monthName(phaseV):'—'}</b></div>
+        <div class="kv"><span>peaks per year</span><b>${isFinite(peaksV)?Math.round(peaksV):'—'}</b></div>
         <div class="kv"><span>fit R&sup2;</span><b>${fmt(r2V,2)}</b></div>
         <div class="kv"><span>largest anomaly</span><b>${fmt(anomV,1)}&sigma;</b></div>
         <div class="kv"><span>anomaly bin</span><b>${anomDate}</b></div>
         <div class="kv"><span>bins in fit</span><b>${nBins==null||nBins===65535?'—':nBins}</b></div>
       </div>
       <div class="sub" style="margin:5px 0 0;font-size:10.5px">${sp.desc||''}
-        The fit is one trend plus a wet/dry offset through the whole record.</div>
+        The fit is a linear trend plus a ${fit&&fit.h===1?'one-harmonic (annual) season: this cell has too few or too clustered observations for the full shape':'three-harmonic season (annual, semi-annual and four-monthly terms), so the seasonal curve can take any smooth shape'}.</div>
       ${rec?(fit?decompositionChart(vals,RP,fit,-1):'<div style="color:var(--muted);margin-top:6px">not enough observed bins to fit this cell</div>')
            :`<div style="color:var(--muted);margin-top:6px">${scope}</div>`}`;
 
