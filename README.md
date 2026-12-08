@@ -50,13 +50,13 @@ required.
 
 | Platform | Sensor | Years used | Scenes |
 |---|---|---|---|
-| Landsat 5 | TM | 2000–2011 | 3,509 |
-| Landsat 7 | ETM+ | 2000–2023 | 6,552 |
-| Landsat 8 | OLI/TIRS | 2013–2026 | 5,098 |
-| Landsat 9 | OLI-2/TIRS-2 | 2021–2026 | 1,828 |
+| Landsat 5 | TM | 2000–2011 | 3,039 |
+| Landsat 7 | ETM+ | 2000–2023 | 6,362 |
+| Landsat 8 | OLI/TIRS | 2013–2026 | 3,842 |
+| Landsat 9 | OLI-2/TIRS-2 | 2021–2026 | 1,365 |
 
-That is 16,987 distinct scenes from 2000 through November 2026, counting only
-scenes that intersect the AOI and have scene cloud cover ≤ 85%.
+That is 14,608 distinct scenes from 2000 through November 2026, counting only
+scenes with scene cloud cover ≤ 85% whose bounding box intersects the AOI.
 
 Six bands are used: blue, green, red, NIR, SWIR1 and SWIR2. Centre wavelengths
 are 482, 562, 655, 865, 1610 and 2200 nm. TM/ETM+ and OLI asset names differ
@@ -136,6 +136,7 @@ current cache is assembled rather than rebuilt from scratch:
 | Res-7 overview | 22,741 cells (deployed) |
 | Res-8 detail | 161,124 cells in res-4 regions (local only) |
 | Whole-record layer | per-cell trend, harmonic season fit, record means and standard deviations of every band and index, and a detected break (`harmonic_fscan_v2`) |
+| Per-bin series | the full series behind the whole-record layer, sharded by region |
 
 The season fit is a linear trend plus three harmonics (annual, semi-annual and
 four-monthly), so the seasonal curve can take a general shape rather than a
@@ -146,7 +147,6 @@ fewer than 24 observed bins, or bins in fewer than 10 calendar months, fall
 back to the annual harmonic alone. On the 2000–2019 res-7 record this raised
 the median NDVI fit R² from 0.20 (wet/dry offset) to 0.35, and improved the
 fit in every cell.
-| Per-bin series | the full series behind the whole-record layer, sharded by region |
 
 Event markers (Hurricanes Irma and Ian, and the 2020 COVID-19 shutdown) come
 from the campaign file.
